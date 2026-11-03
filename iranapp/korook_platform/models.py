@@ -105,6 +105,7 @@ class Event(models.Model):
     is_sponsored = models.BooleanField(default=False)
     display_priority = models.PositiveIntegerField(default=0, db_index=True)
     cover_image = models.ImageField(upload_to="events/covers/", null=True, blank=True)
+    external_cover_image_url = models.URLField(blank=True, default="")
     cover_media_status = models.CharField(
         max_length=20,
         choices=MediaStatus.choices,
@@ -240,6 +241,11 @@ class BusinessClaim(models.Model):
         default=Status.PENDING,
         db_index=True,
     )
+    claimant_name = models.CharField(max_length=255, blank=True, default="")
+    relationship_role = models.CharField(max_length=128, blank=True, default="")
+    contact_email = models.EmailField(blank=True, default="")
+    contact_phone = models.CharField(max_length=50, blank=True, default="")
+    verification_message = models.TextField(blank=True, default="")
     admin_note = models.TextField(blank=True, default="")
     reviewed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -253,6 +259,13 @@ class BusinessClaim(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["listing", "requester"],
+                condition=models.Q(status="pending"),
+                name="unique_pending_business_claim_per_user_listing",
+            ),
+        ]
 
     def __str__(self):
         return f"Claim {self.id} listing={self.listing_id} ({self.status})"
@@ -265,6 +278,7 @@ class ContentReport(models.Model):
         EVENT = "event", "Event"
         LISTING_IMAGE = "listing_image", "Listing image"
         PROMOTION = "promotion", "Promotion"
+        REVIEW = "review", "Review"
 
     class Status(models.TextChoices):
         NEW = "new", "New"
@@ -308,6 +322,13 @@ class ContentReport(models.Model):
     )
     listing_image = models.ForeignKey(
         "listings.ListingImage",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="content_reports",
+    )
+    business_review = models.ForeignKey(
+        "listings.BusinessReview",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,

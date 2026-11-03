@@ -12,7 +12,7 @@ from korook_admin.event_admin_meta import (
     write_event_meta,
 )
 from accounts.models import UserEmailProfile
-from listings.models import Listing, ListingImage
+from listings.models import BusinessReview, Listing, ListingImage
 from korook_platform.models import (
     AdminAuditLog,
     BusinessClaim,
@@ -317,6 +317,7 @@ class EventAdminListSerializer(serializers.ModelSerializer):
     cover_image_url = serializers.SerializerMethodField()
     listing_title = serializers.SerializerMethodField()
     owner_username = serializers.CharField(source="owner.username", read_only=True)
+    owner_email = serializers.CharField(source="owner.email", read_only=True)
     organizer_name = serializers.SerializerMethodField()
 
     class Meta:
@@ -329,6 +330,7 @@ class EventAdminListSerializer(serializers.ModelSerializer):
             "listing_title",
             "owner_id",
             "owner_username",
+            "owner_email",
             "organizer",
             "organizer_name",
             "category",
@@ -789,6 +791,7 @@ class PromotionAdminSerializer(serializers.ModelSerializer):
 
 class BusinessClaimAdminSerializer(serializers.ModelSerializer):
     listing_title = serializers.CharField(source="listing.title", read_only=True)
+    listing_business_name = serializers.SerializerMethodField()
     requester_username = serializers.CharField(source="requester.username", read_only=True)
     requester_email = serializers.CharField(source="requester.email", read_only=True)
 
@@ -798,9 +801,15 @@ class BusinessClaimAdminSerializer(serializers.ModelSerializer):
             "id",
             "listing",
             "listing_title",
+            "listing_business_name",
             "requester",
             "requester_username",
             "requester_email",
+            "claimant_name",
+            "relationship_role",
+            "contact_email",
+            "contact_phone",
+            "verification_message",
             "status",
             "admin_note",
             "reviewed_by",
@@ -808,6 +817,42 @@ class BusinessClaimAdminSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = ["reviewed_by", "reviewed_at", "created_at"]
+
+    def get_listing_business_name(self, obj):
+        listing = obj.listing
+        return (listing.business_name or listing.title or "").strip()
+
+
+class AdminBusinessReviewSerializer(serializers.ModelSerializer):
+    author_username = serializers.CharField(source="author.username", read_only=True)
+    business_name = serializers.SerializerMethodField()
+    report_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BusinessReview
+        fields = [
+            "id",
+            "listing_id",
+            "business_name",
+            "author_username",
+            "rating",
+            "text",
+            "status",
+            "report_count",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_business_name(self, obj):
+        listing = obj.listing
+        return (listing.business_name or listing.title or "").strip()
+
+    def get_report_count(self, obj):
+        annotated = getattr(obj, "report_count", None)
+        if isinstance(annotated, int):
+            return annotated
+        return obj.content_reports.count()
 
 
 class ContentReportAdminSerializer(serializers.ModelSerializer):
@@ -821,6 +866,7 @@ class ContentReportAdminSerializer(serializers.ModelSerializer):
             "listing",
             "event",
             "listing_image",
+            "business_review",
             "reason",
             "description",
             "reported_by",
