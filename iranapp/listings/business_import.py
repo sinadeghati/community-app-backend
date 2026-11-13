@@ -36,8 +36,10 @@ OPTIONAL_COLUMNS = (
     "latitude",
     "longitude",
 )
+# Sheet tracking notes such as Yes, Need, or Needed. These are not files or URLs.
+TRACKING_COLUMNS = frozenset({"logo", "cover image"})
 FORBIDDEN_COLUMNS = frozenset(
-    {"photo", "image", "logo", "rating", "review", "reviews"}
+    {"photo", "image", "rating", "review", "reviews"}
 )
 ADMIN_CSV_MAX_BYTES = 2_000_000
 ADMIN_CSV_MAX_ROWS = 10_000
@@ -377,7 +379,10 @@ def _cells(raw: dict[str | None, str | None]) -> dict[str, str]:
     for key, value in raw.items():
         if key is None:
             continue
-        cells[key.strip().lower()] = "" if value is None else value.strip()
+        header = key.strip().lower()
+        if header in TRACKING_COLUMNS:
+            continue
+        cells[header] = "" if value is None else value.strip()
     return cells
 
 

@@ -1,4 +1,5 @@
 from django.contrib.auth.models import User
+from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError
 from django.test import Client, TestCase
@@ -65,6 +66,49 @@ class BusinessImportApplyTests(TestCase):
         )
         self.assertEqual(response.status_code, 201, response.content)
         return response
+
+    def test_tracking_columns_do_not_import_images(self):
+        kept = ListingImage.objects.create(
+            listing=self.existing,
+            role=ListingImage.Role.LOGO,
+            image=ContentFile(b"\x89PNG\r\n\x1a\nexisting-logo", name="existing-logo.png"),
+        )
+        original_name = kept.image.name
+        content = (
+            "business_name,category,address,city,state,source_id,Logo,Cover Image\n"
+            "Tracked Kitchen,Food,8 Track St,San Diego,CA,phase3-tracked,Yes,Need\n"
+            "Blank Cover,Food,9 Track St,San Diego,CA,phase3-blank,Needed,\n"
+            "Existing Kitchen,Food,1 Main St,San Diego,CA,phase3-existing,Need,Needed\n"
+        ).encode("utf-8")
+        uploaded = self.client.post(
+            "/api/admin/business-imports/",
+            {"file": SimpleUploadedFile("tracked.csv", content, content_type="text/csv")},
+        )
+        self.assertEqual(uploaded.status_code, 201, uploaded.content)
+        body = uploaded.json()
+        self.assertEqual(body["listings_created"], 0)
+        self.assertEqual(body["read_count"], 3)
+        self.assertEqual(body["would_create"], 2)
+        self.assertEqual(Listing.objects.count(), 1)
+        self.assertEqual(ListingImage.objects.count(), 1)
+
+        applied = self.client.post(
+            f"/api/admin/business-imports/{body['id']}/apply/"
+        )
+        self.assertEqual(applied.status_code, 200, applied.content)
+        self.assertEqual(applied.json()["last_created_count"], 2)
+        for source_id in ("phase3-tracked", "phase3-blank"):
+            created = Listing.objects.get(import_source_id=source_id)
+            self.assertEqual(created.status, Listing.Status.DRAFT)
+            self.assertEqual(created.logo_url, "")
+            self.assertEqual(created.images.count(), 0)
+        kept.refresh_from_db()
+        self.assertEqual(kept.listing_id, self.existing.id)
+        self.assertEqual(kept.role, ListingImage.Role.LOGO)
+        self.assertEqual(kept.image.name, original_name)
+        self.assertEqual(ListingImage.objects.count(), 1)
+        self.existing.refresh_from_db()
+        self.assertEqual(self.existing.status, Listing.Status.PUBLISHED)
 
     def test_apply_creates_drafts_and_is_safe_to_repeat(self):
         before_images = ListingImage.objects.count()

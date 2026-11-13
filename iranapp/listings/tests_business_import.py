@@ -12,7 +12,9 @@ from django.db import IntegrityError
 from django.test import TestCase
 
 from listings.business_import import PLACEHOLDER_EMAIL
-from listings.models import Listing
+from django.core.files.base import ContentFile
+
+from listings.models import Listing, ListingImage
 from listings.unclaimed import UNCLAIMED_LISTING_USERNAME
 
 DEFAULT_FIELDS = [
@@ -794,6 +796,65 @@ class BusinessImportTests(TestCase):
         self.assertIn("reviews", message)
         self.assertEqual(Listing.objects.count(), 0)
         self.assertEqual(self.placeholder_count(), 0)
+
+    def test_logo_and_cover_image_columns_are_tracking_notes(self):
+        existing = self.existing(import_source_id="src-tracked-existing")
+        kept = ListingImage.objects.create(
+            listing=existing,
+            role=ListingImage.Role.LOGO,
+            image=ContentFile(
+                b"\x89PNG\r\n\x1a\nexisting-logo",
+                name="existing-logo.png",
+            ),
+        )
+        original_name = kept.image.name
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="Tracked Kitchen",
+                    address="8 Track St",
+                    source_id="src-tracked-new",
+                    **{"Logo": "Yes", "Cover Image": "Need"},
+                ),
+                self.row(
+                    business_name="Existing Business",
+                    address="9 Harbor Dr",
+                    city="San Diego",
+                    source_id="src-tracked-existing",
+                    **{"Logo": "Needed", "Cover Image": ""},
+                ),
+            ],
+            fieldnames=DEFAULT_FIELDS + ["Logo", "Cover Image"],
+        )
+        dry_run = self.run_import(path, apply=False)
+        self.assertIn("mode: dry-run", dry_run)
+        self.assertIn("valid: 1", dry_run)
+        self.assertIn("created: 0", dry_run)
+        self.assertEqual(Listing.objects.count(), 1)
+        self.assertEqual(ListingImage.objects.count(), 1)
+
+        applied = self.run_import(path, apply=True)
+        self.assertIn("created: 1", applied)
+        created = Listing.objects.get(import_source_id="src-tracked-new")
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertEqual(created.logo_url, "")
+        self.assertEqual(created.gallery_urls, "")
+        self.assertEqual(created.images.count(), 0)
+        kept.refresh_from_db()
+        self.assertEqual(kept.listing_id, existing.id)
+        self.assertEqual(kept.role, ListingImage.Role.LOGO)
+        self.assertEqual(kept.image.name, original_name)
+        self.assertEqual(ListingImage.objects.count(), 1)
+
+        rejected = self.write_csv(
+            [self.row(business_name="Unsafe Image", source_id="src-image-url")],
+            fieldnames=DEFAULT_FIELDS + ["image"],
+        )
+        with self.assertRaises(CommandError) as caught:
+            self.run_import(rejected, apply=True)
+        self.assertIn("forbidden", str(caught.exception))
+        self.assertIn("image", str(caught.exception))
+        self.assertEqual(Listing.objects.filter(import_source_id="src-image-url").count(), 0)
 
     def test_apply_allows_normalized_staging_environment_name(self):
         for index, name in enumerate(("Staging", "staging", "STAGING"), start=1):
