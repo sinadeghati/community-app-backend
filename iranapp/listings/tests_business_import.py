@@ -974,6 +974,72 @@ class BusinessImportTests(TestCase):
         self.assertIn("business_name", str(caught.exception))
         self.assertEqual(Listing.objects.count(), 1)
 
+    def test_category_aliases_map_only_new_drafts_and_keep_the_source_label(self):
+        existing = self.existing(
+            import_source_id="src-alias-existing",
+            category="Food",
+            phone="(619) 555-0142",
+        )
+        before = self.snapshot(existing)
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="Alias Kitchen",
+                    category="Restaurant",
+                    address="8 Alias St",
+                    source_id="src-alias-new",
+                    phone="(619) 555-0191",
+                ),
+                self.row(
+                    business_name="Existing Business",
+                    category="Restaurant",
+                    address="9 Harbor Dr",
+                    city="San Diego",
+                    source_id="src-alias-existing",
+                    phone="(619) 555-0142",
+                ),
+                self.row(
+                    business_name="Needs Review Spa",
+                    category="Medical Spa",
+                    address="3 Review St",
+                    source_id="src-alias-spa",
+                    phone="(619) 555-0192",
+                ),
+            ]
+        )
+        dry_run = self.run_import(path, apply=False)
+        self.assertIn("valid: 1", dry_run)
+        self.assertIn("duplicate: 1", dry_run)
+        self.assertIn("invalid: 1", dry_run)
+        self.assertIn("created: 0", dry_run)
+        self.assertIn("not_map_ready: 1", dry_run)
+        self.assertEqual(Listing.objects.count(), 1)
+
+        applied = self.run_import(path, apply=True)
+        self.assertIn("created: 1", applied)
+        created = Listing.objects.get(import_source_id="src-alias-new")
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertEqual(created.category, "Food")
+        self.assertEqual(created.import_source_category, "Restaurant")
+        self.assertIsNone(created.latitude)
+        self.assertIsNone(created.longitude)
+        self.assertEqual(created.images.count(), 0)
+        self.assertFalse(Listing.objects.filter(import_source_id="src-alias-spa").exists())
+        self.assertFalse(Listing.objects.filter(category="Other", import_source_id="src-alias-spa").exists())
+        existing.refresh_from_db()
+        self.assertEqual(existing.category, "Food")
+        self.assertEqual(existing.import_source_category, "")
+        self.assertEqual(existing.status, Listing.Status.PUBLISHED)
+        self.assertEqual(self.snapshot(existing), before)
+
+        repeated = self.run_import(path, apply=True)
+        self.assertIn("created: 0", repeated)
+        self.assertIn("duplicate: 2", repeated)
+        created.refresh_from_db()
+        self.assertEqual(created.category, "Food")
+        self.assertEqual(created.import_source_category, "Restaurant")
+        self.assertEqual(Listing.objects.count(), 2)
+
     def test_apply_allows_normalized_staging_environment_name(self):
         for index, name in enumerate(("Staging", "staging", "STAGING"), start=1):
             with self.subTest(environment=name):

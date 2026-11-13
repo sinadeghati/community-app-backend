@@ -49,6 +49,28 @@ ADMIN_CSV_MAX_BYTES = 2_000_000
 ADMIN_CSV_MAX_ROWS = 10_000
 PLACEHOLDER_EMAIL = "unclaimed-listings@korook.internal"
 CATEGORY_VALUES = frozenset(BUSINESS_CATEGORIES)
+# Reviewed sheet labels. Ambiguous labels are omitted and stay invalid.
+CATEGORY_ALIASES = {
+    "Restaurant": "Food",
+    "Bakery": "Food",
+    "Bakery and Restaurant": "Food",
+    "Cafe and Bakery": "Food",
+    "Grocery Market": "Retail",
+    "Beauty Salon": "Beauty",
+    "Dentist": "Doctors",
+    "Orthodontist": "Doctors",
+    "Doctor": "Doctors",
+    "Family Medicine": "Doctors",
+    "Dermatologist": "Doctors",
+    "Law Firm": "Lawyers",
+    "Mortgage Services": "Mortgage",
+    "Insurance - Health, Medicare & Life": "Insurance",
+    "Insurance - Auto, Home & Business": "Insurance",
+    "Rugs and Flooring": "Retail",
+    "Rug Gallery": "Retail",
+    "Rug Cleaning": "Home Services",
+    "Electrician": "Home Services",
+}
 _EMAIL_VALIDATOR = EmailValidator()
 _FOUR_PLACES = Decimal("0.0001")
 
@@ -84,6 +106,7 @@ class PreparedListing:
     latitude: float | None
     longitude: float | None
     map_ready: bool
+    source_category: str
 
 
 @dataclass(frozen=True)
@@ -271,6 +294,7 @@ def apply_import_plan(plan: ImportPlan) -> int:
                     premium_status=Listing.PremiumStatus.NONE,
                     verified_badge=False,
                     import_source_id=record.source_id,
+                    import_source_category=record.source_category,
                 )
             return len(plan.valid)
     except ImportAbort:
@@ -417,10 +441,16 @@ def _prepare_row(
     missing = [name for name in REQUIRED_COLUMNS if not values[name]]
     if missing:
         reasons.append("missing required field: " + ", ".join(missing))
-    category = values["category"]
-    if category and category not in CATEGORY_VALUES:
+    source_category = values["category"]
+    category = CATEGORY_ALIASES.get(source_category, source_category)
+    if source_category and category not in CATEGORY_VALUES:
         reasons.append("category must exactly match a Korook business category")
-    reasons.extend(_length_issues(values))
+    length_values = dict(values)
+    length_values["category"] = category
+    reasons.extend(_length_issues(length_values))
+    source_limit = Listing._meta.get_field("import_source_category").max_length
+    if source_category and source_limit and len(source_category) > source_limit:
+        reasons.append(f"category exceeds {source_limit} characters")
     email = values["email"]
     if email and not _valid_email(email):
         reasons.append("email is not a valid address")
@@ -452,6 +482,7 @@ def _prepare_row(
             latitude=None if latitude is None else float(latitude),
             longitude=None if longitude is None else float(longitude),
             map_ready=latitude is not None and longitude is not None,
+            source_category=source_category,
         ),
         [],
     )

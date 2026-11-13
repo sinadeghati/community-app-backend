@@ -248,6 +248,8 @@ class AdminBusinessImportApplyView(AdminAPIMixin, APIView):
                     {
                         "row_number": record.row_number,
                         "business_name": record.business_name,
+                        "category": record.category,
+                        "source_category": record.source_category,
                     }
                     for record in plan.valid
                 ]

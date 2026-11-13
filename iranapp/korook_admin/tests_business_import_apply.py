@@ -140,6 +140,51 @@ class BusinessImportApplyTests(TestCase):
         self.assertEqual(self.existing.status, Listing.Status.PUBLISHED)
         self.assertEqual(ListingImage.objects.count(), 0)
 
+    def test_category_alias_apply_preserves_source_and_skips_ambiguous_rows(self):
+        before_category = self.existing.category
+        content = (
+            "business_name,category,address,city,state,source_id\n"
+            "Alias Kitchen,Restaurant,8 Alias St,San Diego,CA,phase3-alias\n"
+            "Existing Kitchen,Restaurant,1 Main St,San Diego,CA,phase3-existing\n"
+            "Review Spa,Medical Spa,3 Review St,San Diego,CA,phase3-spa\n"
+        ).encode("utf-8")
+        uploaded = self.client.post(
+            "/api/admin/business-imports/",
+            {"file": SimpleUploadedFile("aliases.csv", content, content_type="text/csv")},
+        )
+        self.assertEqual(uploaded.status_code, 201, uploaded.content)
+        body = uploaded.json()
+        self.assertEqual(body["would_create"], 1)
+        self.assertEqual(body["duplicate_count"], 1)
+        self.assertEqual(body["invalid_count"], 1)
+        self.assertEqual(body["not_map_ready_count"], 1)
+        self.assertEqual(Listing.objects.count(), 1)
+
+        applied = self.client.post(f"/api/admin/business-imports/{body['id']}/apply/")
+        self.assertEqual(applied.status_code, 200, applied.content)
+        created_rows = applied.json()["created_rows"]
+        self.assertEqual(created_rows[0]["category"], "Food")
+        self.assertEqual(created_rows[0]["source_category"], "Restaurant")
+        created = Listing.objects.get(import_source_id="phase3-alias")
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertEqual(created.category, "Food")
+        self.assertEqual(created.import_source_category, "Restaurant")
+        self.assertIsNone(created.latitude)
+        self.assertIsNone(created.longitude)
+        self.assertFalse(Listing.objects.filter(import_source_id="phase3-spa").exists())
+        self.existing.refresh_from_db()
+        self.assertEqual(self.existing.category, before_category)
+        self.assertEqual(self.existing.import_source_category, "")
+        self.assertEqual(self.existing.status, Listing.Status.PUBLISHED)
+
+        repeated = self.client.post(f"/api/admin/business-imports/{body['id']}/apply/")
+        self.assertEqual(repeated.status_code, 200, repeated.content)
+        self.assertEqual(repeated.json()["last_created_count"], 0)
+        created.refresh_from_db()
+        self.assertEqual(created.category, "Food")
+        self.assertEqual(created.import_source_category, "Restaurant")
+        self.assertEqual(Listing.objects.count(), 2)
+
     def test_apply_creates_drafts_and_is_safe_to_repeat(self):
         before_images = ListingImage.objects.count()
         uploaded = self.upload()
