@@ -856,6 +856,124 @@ class BusinessImportTests(TestCase):
         self.assertIn("image", str(caught.exception))
         self.assertEqual(Listing.objects.filter(import_source_id="src-image-url").count(), 0)
 
+    def test_google_sheet_headers_normalize_without_importing_images(self):
+        fields = [
+            "Business Name",
+            "Category",
+            "Address",
+            "City",
+            "State",
+            "Source ID",
+            "Phone",
+            "Website",
+            "Email",
+            "Logo",
+            "Cover Image",
+        ]
+        path = self.write_csv(
+            [
+                {
+                    "Business Name": "Sheet Kitchen",
+                    "Category": "Food",
+                    "Address": "8 Sheet St",
+                    "City": "San Diego",
+                    "State": "CA",
+                    "Source ID": "src-sheet",
+                    "Phone": "(619) 555-0188",
+                    "Website": "https://sheet.example",
+                    "Email": "sheet@example.com",
+                    "Logo": "Yes",
+                    "Cover Image": "Need",
+                }
+            ],
+            fieldnames=fields,
+        )
+        dry_run = self.run_import(path, apply=False)
+        self.assertIn("mode: dry-run", dry_run)
+        self.assertIn("valid: 1", dry_run)
+        self.assertIn("created: 0", dry_run)
+        self.assertEqual(Listing.objects.count(), 0)
+        self.assertEqual(ListingImage.objects.count(), 0)
+
+        applied = self.run_import(path, apply=True)
+        self.assertIn("created: 1", applied)
+        created = Listing.objects.get(import_source_id="src-sheet")
+        self.assertEqual(created.business_name, "Sheet Kitchen")
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertEqual(created.phone, "(619) 555-0188")
+        self.assertEqual(created.website, "https://sheet.example")
+        self.assertEqual(created.contact_info, "sheet@example.com")
+        self.assertEqual(created.logo_url, "")
+        self.assertEqual(created.images.count(), 0)
+
+    def test_header_aliases_do_not_hide_duplicates_or_unknown_columns(self):
+        underscore = self.write_csv(
+            [
+                {
+                    "Business_Name": "Underscore Kitchen",
+                    "Category": "Food",
+                    "Address": "8 Underscore St",
+                    "City": "San Diego",
+                    "State": "CA",
+                    "source_id": "src-underscore",
+                }
+            ],
+            fieldnames=[
+                "Business_Name",
+                "Category",
+                "Address",
+                "City",
+                "State",
+                "source_id",
+            ],
+        )
+        output = self.run_import(underscore, apply=True)
+        self.assertIn("created: 1", output)
+        created = Listing.objects.get(import_source_id="src-underscore")
+        self.assertEqual(created.business_name, "Underscore Kitchen")
+        self.assertEqual(created.phone, "")
+
+        ambiguous = self.write_csv(
+            [self.row(business_name="Twice", source_id="src-twice")],
+            fieldnames=[
+                "Business Name",
+                "business_name",
+                "category",
+                "address",
+                "city",
+                "state",
+            ],
+        )
+        with self.assertRaises(CommandError) as caught:
+            self.run_import(ambiguous, apply=True)
+        self.assertIn("ambiguous duplicate", str(caught.exception))
+        self.assertEqual(Listing.objects.filter(import_source_id="src-twice").count(), 0)
+
+        unrelated = self.write_csv(
+            [
+                {
+                    "Business": "Not The Name",
+                    "Category": "Food",
+                    "Address": "1 Main",
+                    "City": "San Diego",
+                    "State": "CA",
+                    "Phone Number": "6195550199",
+                }
+            ],
+            fieldnames=[
+                "Business",
+                "Category",
+                "Address",
+                "City",
+                "State",
+                "Phone Number",
+            ],
+        )
+        with self.assertRaises(CommandError) as caught:
+            self.run_import(unrelated, apply=True)
+        self.assertIn("business_name", str(caught.exception))
+        self.assertEqual(Listing.objects.count(), 1)
+
     def test_apply_allows_normalized_staging_environment_name(self):
         for index, name in enumerate(("Staging", "staging", "STAGING"), start=1):
             with self.subTest(environment=name):

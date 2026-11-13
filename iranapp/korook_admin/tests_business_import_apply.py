@@ -110,6 +110,36 @@ class BusinessImportApplyTests(TestCase):
         self.existing.refresh_from_db()
         self.assertEqual(self.existing.status, Listing.Status.PUBLISHED)
 
+    def test_google_sheet_headers_dry_run_and_apply_without_images(self):
+        content = (
+            "Business Name,Category,Address,City,State,Source ID,Logo,Cover Image\n"
+            "Sheet Kitchen,Food,8 Sheet St,San Diego,CA,phase3-sheet,Yes,Need\n"
+            "Existing Kitchen,Food,1 Main St,San Diego,CA,phase3-existing,Needed,\n"
+        ).encode("utf-8")
+        uploaded = self.client.post(
+            "/api/admin/business-imports/",
+            {"file": SimpleUploadedFile("sheet.csv", content, content_type="text/csv")},
+        )
+        self.assertEqual(uploaded.status_code, 201, uploaded.content)
+        body = uploaded.json()
+        self.assertEqual(body["listings_created"], 0)
+        self.assertEqual(body["would_create"], 1)
+        self.assertEqual(body["duplicate_count"], 1)
+        self.assertEqual(Listing.objects.count(), 1)
+        self.assertEqual(ListingImage.objects.count(), 0)
+
+        applied = self.client.post(f"/api/admin/business-imports/{body['id']}/apply/")
+        self.assertEqual(applied.status_code, 200, applied.content)
+        self.assertEqual(applied.json()["last_created_count"], 1)
+        created = Listing.objects.get(import_source_id="phase3-sheet")
+        self.assertEqual(created.business_name, "Sheet Kitchen")
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertEqual(created.logo_url, "")
+        self.assertEqual(created.images.count(), 0)
+        self.existing.refresh_from_db()
+        self.assertEqual(self.existing.status, Listing.Status.PUBLISHED)
+        self.assertEqual(ListingImage.objects.count(), 0)
+
     def test_apply_creates_drafts_and_is_safe_to_repeat(self):
         before_images = ListingImage.objects.count()
         uploaded = self.upload()

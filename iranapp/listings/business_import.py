@@ -41,6 +41,10 @@ TRACKING_COLUMNS = frozenset({"logo", "cover image"})
 FORBIDDEN_COLUMNS = frozenset(
     {"photo", "image", "rating", "review", "reviews"}
 )
+_CANONICAL_FIELDS = {
+    column.replace("_", " "): column
+    for column in REQUIRED_COLUMNS + OPTIONAL_COLUMNS
+}
 ADMIN_CSV_MAX_BYTES = 2_000_000
 ADMIN_CSV_MAX_ROWS = 10_000
 PLACEHOLDER_EMAIL = "unclaimed-listings@korook.internal"
@@ -344,14 +348,30 @@ def format_report(plan: ImportPlan, *, created: int, applied: bool) -> str:
     return "\n".join(lines)
 
 
+def _header_key(name: str | None) -> str:
+    """Compare headers ignoring case, spaces, and underscores."""
+    return " ".join((name or "").strip().lower().replace("_", " ").split())
+
+
+def _canonical_header(name: str) -> str:
+    key = _header_key(name)
+    return _CANONICAL_FIELDS.get(key, key)
+
+
 def _normalized_headers(fieldnames: list[str | None]) -> list[str]:
     headers: list[str] = []
+    seen: dict[str, str] = {}
     for name in fieldnames:
-        header = (name or "").strip().lower()
-        if not header:
+        original = (name or "").strip()
+        if not original:
             raise ImportFileError("Input file has an empty column name.")
-        if header in headers:
-            raise ImportFileError(f"Input file has a duplicate column: {header}.")
+        header = _canonical_header(original)
+        if header in seen:
+            raise ImportFileError(
+                "Input file has ambiguous duplicate columns: "
+                f"{seen[header]} and {original}."
+            )
+        seen[header] = original
         headers.append(header)
     return headers
 
@@ -379,9 +399,9 @@ def _cells(raw: dict[str | None, str | None]) -> dict[str, str]:
     for key, value in raw.items():
         if key is None:
             continue
-        header = key.strip().lower()
-        if header in TRACKING_COLUMNS:
+        if _header_key(key) in TRACKING_COLUMNS:
             continue
+        header = _canonical_header(key)
         cells[header] = "" if value is None else value.strip()
     return cells
 
