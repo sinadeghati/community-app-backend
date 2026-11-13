@@ -385,3 +385,85 @@ class AdminAuditLog(models.Model):
 
     def __str__(self):
         return f"{self.action_type} {self.object_type}:{self.object_id}"
+
+
+class BusinessImportBatch(models.Model):
+    """Saved CSV report. Creating the report does not create listings."""
+
+    class Mode(models.TextChoices):
+        DRY_RUN = "dry_run", "Dry run"
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="business_import_batches",
+    )
+    filename = models.CharField(max_length=255)
+    mode = models.CharField(
+        max_length=20,
+        choices=Mode.choices,
+        default=Mode.DRY_RUN,
+    )
+    read_count = models.PositiveIntegerField(default=0)
+    valid_count = models.PositiveIntegerField(default=0)
+    duplicate_count = models.PositiveIntegerField(default=0)
+    invalid_count = models.PositiveIntegerField(default=0)
+    skipped_count = models.PositiveIntegerField(default=0)
+    not_map_ready_count = models.PositiveIntegerField(default=0)
+    not_map_ready_rows = models.JSONField(default=list, blank=True)
+    invalid_rows = models.JSONField(default=list, blank=True)
+    duplicate_rows = models.JSONField(default=list, blank=True)
+    failed_rows = models.JSONField(default=list, blank=True)
+    created_rows = models.JSONField(default=list, blank=True)
+    source_csv = models.TextField(blank=True, default="")
+    created_count = models.PositiveIntegerField(default=0)
+    last_created_count = models.PositiveIntegerField(default=0)
+    failed_count = models.PositiveIntegerField(default=0)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Import batch {self.id} ({self.filename})"
+
+
+class BusinessImageImport(models.Model):
+    """Saved ZIP image preview. Creating the preview does not store listing images."""
+
+    batch = models.ForeignKey(
+        BusinessImportBatch,
+        on_delete=models.CASCADE,
+        related_name="image_imports",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="business_image_imports",
+    )
+    filename = models.CharField(max_length=255)
+    replace_existing = models.BooleanField(default=False)
+    archive = models.BinaryField()
+    create_count = models.PositiveIntegerField(default=0)
+    replace_count = models.PositiveIntegerField(default=0)
+    duplicate_count = models.PositiveIntegerField(default=0)
+    preserved_count = models.PositiveIntegerField(default=0)
+    error_count = models.PositiveIntegerField(default=0)
+    missing_count = models.PositiveIntegerField(default=0)
+    created_image_count = models.PositiveIntegerField(default=0)
+    files = models.JSONField(default=list, blank=True)
+    errors = models.JSONField(default=list, blank=True)
+    missing = models.JSONField(default=list, blank=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Image import {self.id} for batch {self.batch_id}"

@@ -326,24 +326,162 @@ class BusinessImportTests(TestCase):
         self.assertEqual(existing.business_name, "Existing Business")
         self.assertEqual(Listing.objects.count(), 1)
 
-    def test_duplicate_website_hostname(self):
-        existing = self.existing(website="https://www.Example.com/menu?x=1#top")
+    def test_shared_website_does_not_collapse_separate_csv_branches(self):
         path = self.write_csv(
             [
                 self.row(
-                    business_name="Website Match",
-                    address="88 Other Ave",
-                    city="Irvine",
-                    website="http://example.com/other",
-                    source_id="src-web",
+                    business_name="Marketplace Grille - La Jolla",
+                    address="1030 Torrey Pines Rd Ste C",
+                    city="La Jolla",
+                    state="CA",
+                    source_id="branch-la-jolla",
+                    phone="(858) 555-2101",
+                    website="https://www.marketplacegrille.example/la-jolla",
+                    latitude="32.8428503",
+                    longitude="-117.2724765",
+                ),
+                self.row(
+                    business_name="Marketplace Grille - Mira Mesa",
+                    address="6755 Mira Mesa Blvd Ste 101",
+                    city="San Diego",
+                    state="CA",
+                    source_id="branch-mira-mesa",
+                    phone="(858) 555-2102",
+                    website="http://marketplacegrille.example/locations",
+                    latitude="32.9060896",
+                    longitude="-117.1721043",
+                ),
+            ]
+        )
+        output = self.run_import(path, apply=True)
+        self.assertIn("read: 2", output)
+        self.assertIn("valid: 2", output)
+        self.assertIn("created: 2", output)
+        self.assertIn("duplicate: 0", output)
+        self.assertNotIn("duplicate website", output)
+        self.assertEqual(Listing.objects.count(), 2)
+        created = {
+            listing.import_source_id: listing
+            for listing in Listing.objects.all()
+        }
+        self.assertEqual(created["branch-la-jolla"].address, "1030 Torrey Pines Rd Ste C")
+        self.assertEqual(created["branch-mira-mesa"].address, "6755 Mira Mesa Blvd Ste 101")
+        self.assertEqual(created["branch-la-jolla"].status, Listing.Status.DRAFT)
+        self.assertIsNone(created["branch-mira-mesa"].owner_id)
+
+    def test_shared_website_with_existing_branch_is_not_a_duplicate(self):
+        existing = self.existing(
+            title="Namino - Poway",
+            business_name="Namino - Poway",
+            address="12636 Poway Rd Ste 8",
+            city="Poway",
+            state="CA",
+            phone="(858) 555-2201",
+            website="https://www.naamino.example/poway",
+            latitude=32.9550659,
+            longitude=-117.0578887,
+            import_source_id="branch-poway",
+        )
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="Namino - La Jolla",
+                    address="3211 Holiday Ct Ste 100",
+                    city="La Jolla",
+                    state="CA",
+                    source_id="branch-la-jolla",
+                    phone="(858) 555-2202",
+                    website="http://naamino.example/",
+                    latitude="32.8698635",
+                    longitude="-117.2327659",
                 )
             ]
         )
         output = self.run_import(path, apply=True)
-        self.assertIn("row 2: duplicate website (existing listing", output)
-        self.assertNotIn("example.com", output)
+        self.assertIn("created: 1", output)
+        self.assertIn("duplicate: 0", output)
+        self.assertNotIn("duplicate website", output)
+        self.assertEqual(Listing.objects.count(), 2)
         existing.refresh_from_db()
-        self.assertEqual(existing.website, "https://www.Example.com/menu?x=1#top")
+        self.assertEqual(existing.business_name, "Namino - Poway")
+        self.assertEqual(existing.address, "12636 Poway Rd Ste 8")
+        self.assertEqual(existing.website, "https://www.naamino.example/poway")
+        created = Listing.objects.get(import_source_id="branch-la-jolla")
+        self.assertEqual(created.business_name, "Namino - La Jolla")
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertIsNone(created.owner_id)
+
+    def test_same_website_and_same_name_address_is_still_duplicate(self):
+        existing = self.existing(
+            title="Joe's Cafe",
+            business_name="Joe's Cafe",
+            address="123 Main St.",
+            city="Los Angeles",
+            state="CA",
+            website="https://www.joes.example/menu?x=1#top",
+        )
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="joes cafe",
+                    address="123 main st",
+                    city="los angeles",
+                    state="ca",
+                    website="http://joes.example/other",
+                    source_id="src-address-web",
+                    phone="(310) 555-2301",
+                    latitude="34.1000",
+                    longitude="-118.2000",
+                )
+            ]
+        )
+        output = self.run_import(path, apply=True)
+        self.assertIn(
+            "row 2: duplicate name, address, city, and state (existing listing",
+            output,
+        )
+        self.assertNotIn("duplicate website", output)
+        self.assertNotIn("joes.example", output)
+        existing.refresh_from_db()
+        self.assertEqual(existing.business_name, "Joe's Cafe")
+        self.assertEqual(existing.address, "123 Main St.")
+        self.assertEqual(Listing.objects.count(), 1)
+
+    def test_phone_match_skips_same_location_when_website_also_matches(self):
+        existing = self.existing(
+            title="Bandar Restaurant",
+            business_name="Bandar Restaurant",
+            address="845 4th Ave, San Diego, CA 92101",
+            city="San Diego",
+            state="CA",
+            phone="(619) 555-0142",
+            website="https://bandar.example/menu",
+            latitude=32.714093,
+            longitude=-117.1609763,
+        )
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="Bandar Restaurant",
+                    address="845 4th Ave",
+                    city="San Diego",
+                    state="CA",
+                    phone="619.555.0142",
+                    website="https://www.bandar.example/",
+                    latitude="32.714093",
+                    longitude="-117.1609763",
+                    source_id="korook-sd-food-004",
+                )
+            ]
+        )
+        output = self.run_import(path, apply=True)
+        self.assertIn("row 2: duplicate phone (existing listing", output)
+        self.assertNotIn("duplicate website", output)
+        self.assertNotIn("5550142", output)
+        self.assertNotIn("555-0142", output)
+        existing.refresh_from_db()
+        self.assertEqual(existing.phone, "(619) 555-0142")
+        self.assertEqual(existing.address, "845 4th Ave, San Diego, CA 92101")
         self.assertEqual(Listing.objects.count(), 1)
 
     def test_duplicate_name_address_city_state(self):
@@ -614,9 +752,15 @@ class BusinessImportTests(TestCase):
             ]
         )
         output = self.run_import(path, apply=True)
-        self.assertIn("created: 0", output)
-        self.assertIn("duplicate: 2", output)
-        self.assertEqual(Listing.objects.count(), 2)
+        self.assertIn("created: 1", output)
+        self.assertIn("duplicate: 1", output)
+        self.assertIn("row 2: duplicate phone (existing listing", output)
+        self.assertNotIn("duplicate website", output)
+        self.assertEqual(Listing.objects.count(), 3)
+        created = Listing.objects.get(import_source_id="src-published")
+        self.assertEqual(created.business_name, "Should Not Replace Published")
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertIsNone(created.owner_id)
         claimed.refresh_from_db()
         published_unclaimed.refresh_from_db()
         self.assertEqual(self.snapshot(claimed), before[claimed.pk])

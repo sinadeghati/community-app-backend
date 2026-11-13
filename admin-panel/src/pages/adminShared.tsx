@@ -46,15 +46,22 @@ export function DataTable<T extends Record<string, unknown>>({
   columns,
   rows,
   actions,
+  leading,
 }: {
   columns: Column<T>[];
   rows: T[];
   actions?: (row: T) => React.ReactNode;
+  leading?: {
+    header: React.ReactNode;
+    cell: (row: T) => React.ReactNode;
+  };
 }) {
+  const colSpan = columns.length + (actions ? 1 : 0) + (leading ? 1 : 0);
   return (
     <table>
       <thead>
         <tr>
+          {leading ? <th>{leading.header}</th> : null}
           {columns.map((c) => (
             <th key={c.key}>{c.label}</th>
           ))}
@@ -64,11 +71,12 @@ export function DataTable<T extends Record<string, unknown>>({
       <tbody>
         {rows.length === 0 ? (
           <tr>
-            <td colSpan={columns.length + (actions ? 1 : 0)}>No records yet.</td>
+            <td colSpan={colSpan}>No records yet.</td>
           </tr>
         ) : (
           rows.map((row, i) => (
             <tr key={String(row.id ?? i)}>
+              {leading ? <td>{leading.cell(row)}</td> : null}
               {columns.map((c) => (
                 <td key={c.key}>
                   {c.render ? c.render(row) : String(row[c.key] ?? "")}

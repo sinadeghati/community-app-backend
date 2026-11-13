@@ -11,6 +11,7 @@ from .business_image_views import (
 )
 from .business_views import (
     AdminBusinessActionView,
+    AdminBusinessBulkStatusView,
     AdminBusinessDetailView,
     AdminBusinessGeocodeView,
     AdminBusinessListCreateView,
@@ -24,6 +25,15 @@ from .claim_views import (
 )
 from .dashboard_views import DashboardStatsView
 from .event_views import AdminEventActionView, AdminEventDetailView, AdminEventListCreateView
+from .image_zip_views import (
+    AdminBusinessImageZipApplyView,
+    AdminBusinessImageZipView,
+)
+from .import_views import (
+    AdminBusinessImportApplyView,
+    AdminBusinessImportDetailView,
+    AdminBusinessImportListCreateView,
+)
 from .event_image_views import (
     AdminEventMediaDetailView,
     AdminEventMediaReorderView,
@@ -68,6 +78,36 @@ urlpatterns = [
     path("users/<int:user_id>/claims/", AdminUserClaimsView.as_view(), name="admin-users-claims"),
     path("users/<int:user_id>/reports/", AdminUserReportsView.as_view(), name="admin-users-reports"),
     path("businesses/", AdminBusinessListCreateView.as_view(), name="admin-businesses-list"),
+    path(
+        "business-imports/",
+        AdminBusinessImportListCreateView.as_view(),
+        name="admin-business-imports",
+    ),
+    path(
+        "business-imports/<int:batch_id>/apply/",
+        AdminBusinessImportApplyView.as_view(),
+        name="admin-business-import-apply",
+    ),
+    path(
+        "business-imports/<int:batch_id>/images/",
+        AdminBusinessImageZipView.as_view(),
+        name="admin-business-import-images",
+    ),
+    path(
+        "business-imports/<int:batch_id>/images/<int:image_import_id>/apply/",
+        AdminBusinessImageZipApplyView.as_view(),
+        name="admin-business-import-images-apply",
+    ),
+    path(
+        "business-imports/<int:batch_id>/",
+        AdminBusinessImportDetailView.as_view(),
+        name="admin-business-import-detail",
+    ),
+    path(
+        "businesses/bulk-status/",
+        AdminBusinessBulkStatusView.as_view(),
+        name="admin-businesses-bulk-status",
+    ),
     path("businesses/geocode/", AdminBusinessGeocodeView.as_view(), name="admin-businesses-geocode"),
     path("businesses/<int:business_id>/", AdminBusinessDetailView.as_view(), name="admin-businesses-detail"),
     path("businesses/<int:business_id>/images/", AdminBusinessImageView.as_view(), name="admin-businesses-images"),

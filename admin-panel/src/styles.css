@@ -370,6 +370,46 @@ table button.danger {
   gap: 0.5rem;
   margin-top: 1rem;
 }
+.bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+.bulk-action-field {
+  margin: 0;
+  min-width: 12rem;
+}
+.selection-banner {
+  margin: 0 0 0.75rem;
+}
+.import-report {
+  margin: 1rem 0;
+}
+.report-table-wrap {
+  max-height: 24rem;
+  overflow: auto;
+}
+.link-button {
+  border: 0;
+  background: none;
+  color: var(--accent, #0b3a73);
+  padding: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 @media (max-width: 760px) {
   .form-grid { grid-template-columns: 1fr; }
   .form-field.span-2 { grid-column: span 1; }

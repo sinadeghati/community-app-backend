@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -38,6 +39,8 @@ OPTIONAL_COLUMNS = (
 FORBIDDEN_COLUMNS = frozenset(
     {"photo", "image", "logo", "rating", "review", "reviews"}
 )
+ADMIN_CSV_MAX_BYTES = 2_000_000
+ADMIN_CSV_MAX_ROWS = 10_000
 PLACEHOLDER_EMAIL = "unclaimed-listings@korook.internal"
 CATEGORY_VALUES = frozenset(BUSINESS_CATEGORIES)
 _EMAIL_VALIDATOR = EmailValidator()
@@ -110,7 +113,6 @@ class ImportPlan:
 class _MatchKeys:
     source_id: str | None
     phone: str | None
-    website: str | None
     address: str | None
     coordinates: str | None
 
@@ -119,7 +121,6 @@ class _KeyIndex:
     def __init__(self) -> None:
         self.source_ids: dict[str, str] = {}
         self.phones: dict[str, str] = {}
-        self.websites: dict[str, str] = {}
         self.addresses: dict[str, str] = {}
         self.coordinates: dict[str, str] = {}
 
@@ -128,8 +129,6 @@ class _KeyIndex:
             return f"duplicate import_source_id ({self.source_ids[keys.source_id]})"
         if keys.phone and keys.phone in self.phones:
             return f"duplicate phone ({self.phones[keys.phone]})"
-        if keys.website and keys.website in self.websites:
-            return f"duplicate website ({self.websites[keys.website]})"
         if keys.address and keys.address in self.addresses:
             return (
                 "duplicate name, address, city, and state "
@@ -147,8 +146,6 @@ class _KeyIndex:
             self.source_ids[keys.source_id] = label
         if keys.phone and keys.phone not in self.phones:
             self.phones[keys.phone] = label
-        if keys.website and keys.website not in self.websites:
-            self.websites[keys.website] = label
         if keys.address and keys.address not in self.addresses:
             self.addresses[keys.address] = label
         if keys.coordinates and keys.coordinates not in self.coordinates:
@@ -161,21 +158,45 @@ def parse_business_csv(csv_path: str) -> list[tuple[int, dict[str, str]]]:
         raise ImportFileError("Input file was not found.")
     try:
         with path.open(newline="", encoding="utf-8-sig") as handle:
-            reader = csv.DictReader(handle)
-            fieldnames = reader.fieldnames
-            if not fieldnames:
-                raise ImportFileError("Input file has no header row.")
-            headers = _normalized_headers(fieldnames)
-            _reject_forbidden_headers(headers)
-            _reject_missing_headers(headers)
-            rows: list[tuple[int, dict[str, str]]] = []
-            for row_number, raw in enumerate(reader, start=2):
-                rows.append((row_number, _cells(raw)))
-            return rows
+            return _rows_from_reader(csv.DictReader(handle))
     except UnicodeDecodeError as exc:
         raise ImportFileError("Input file must be UTF-8.") from exc
     except csv.Error as exc:
         raise ImportFileError("Input file is not a valid CSV.") from exc
+
+
+def parse_business_csv_content(content: bytes) -> list[tuple[int, dict[str, str]]]:
+    """Parse an uploaded CSV in memory. This does not write a file or a listing."""
+    if not content:
+        raise ImportFileError("Input file is empty.")
+    if len(content) > ADMIN_CSV_MAX_BYTES:
+        raise ImportFileError("Input file exceeds 2 MB.")
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ImportFileError("Input file must be UTF-8.") from exc
+    try:
+        rows = _rows_from_reader(csv.DictReader(io.StringIO(text, newline="")))
+    except csv.Error as exc:
+        raise ImportFileError("Input file is not a valid CSV.") from exc
+    if len(rows) > ADMIN_CSV_MAX_ROWS:
+        raise ImportFileError(
+            f"Input file exceeds {ADMIN_CSV_MAX_ROWS} data rows."
+        )
+    return rows
+
+
+def _rows_from_reader(reader: csv.DictReader) -> list[tuple[int, dict[str, str]]]:
+    fieldnames = reader.fieldnames
+    if not fieldnames:
+        raise ImportFileError("Input file has no header row.")
+    headers = _normalized_headers(fieldnames)
+    _reject_forbidden_headers(headers)
+    _reject_missing_headers(headers)
+    rows: list[tuple[int, dict[str, str]]] = []
+    for row_number, raw in enumerate(reader, start=2):
+        rows.append((row_number, _cells(raw)))
+    return rows
 
 
 def build_import_plan(rows: list[tuple[int, dict[str, str]]]) -> ImportPlan:
@@ -483,7 +504,6 @@ def _index_existing_listings(index: _KeyIndex) -> None:
         keys = _MatchKeys(
             source_id=_blank_to_none(row["import_source_id"]),
             phone=_blank_to_none(phone_digits(row["phone"] or "")),
-            website=_blank_to_none(website_hostname(row["website"] or "")),
             address=address_key(name, row["address"] or "", row["city"] or "", row["state"] or ""),
             coordinates=coordinate_key(
                 name, row["city"] or "", row["latitude"], row["longitude"]
@@ -496,7 +516,6 @@ def _keys_for_prepared(record: PreparedListing) -> _MatchKeys:
     return _MatchKeys(
         source_id=record.source_id,
         phone=_blank_to_none(phone_digits(record.phone)),
-        website=_blank_to_none(website_hostname(record.website)),
         address=address_key(
             record.business_name, record.address, record.city, record.state
         ),
