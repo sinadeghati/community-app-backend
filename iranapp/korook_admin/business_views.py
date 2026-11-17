@@ -21,6 +21,7 @@ from .business_admin import (
     validate_admin_business_required_fields,
     _client_ip,
 )
+from .business_deletion import MediaCleanupError, delete_business_and_media, partial_cleanup_message
 from .mixins import AdminAPIMixin
 from .pagination import AdminPageNumberPagination
 from .serializers import (
@@ -246,15 +247,31 @@ class AdminBusinessDetailView(AdminAPIMixin, APIView):
         listing = Listing.objects.filter(pk=business_id).first()
         if not listing:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
-        title = listing.title
+        title = listing.business_name or listing.title
         lid = listing.id
-        listing.delete()
+        try:
+            deleted_files = delete_business_and_media(listing)
+        except MediaCleanupError as exc:
+            return Response(
+                {
+                    "detail": partial_cleanup_message(exc),
+                    "deleted_files": exc.deleted_files,
+                    "failed_file": exc.failed_file,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        file_count = len(deleted_files)
+        summary = f"Deleted business {title}"
+        if file_count == 1:
+            summary = f"{summary} and 1 media file"
+        elif file_count > 1:
+            summary = f"{summary} and {file_count} media files"
         log_admin_action(
             actor=request.user,
             action_type="business.delete",
             object_type="listing",
             object_id=lid,
-            summary=f"Deleted business {title}",
+            summary=summary,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 

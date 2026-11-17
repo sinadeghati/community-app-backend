@@ -35,6 +35,17 @@ type AuditRow = {
   created_at: string;
 };
 
+function mediaDeletionWarning(imageCount: number): string {
+  if (imageCount === 0) {
+    return "This business has no stored logo, cover, or gallery images.";
+  }
+  const images =
+    imageCount === 1
+      ? "Its stored image will be permanently deleted from media storage."
+      : `Its ${imageCount} stored images will be permanently deleted from media storage.`;
+  return `${images} A file that another business still uses is kept.`;
+}
+
 function formatDate(value: string | null): string {
   if (!value) return "—";
   const date = new Date(value);
@@ -521,6 +532,7 @@ export default function BusinessDetailPage() {
               <>
                 <h3>Delete business?</h3>
                 <p>This permanently deletes <strong>{displayName}</strong>.</p>
+                <p>{mediaDeletionWarning(business.images.length)}</p>
                 <div className="modal-actions">
                   <button type="button" className="secondary" onClick={() => setDeleteStep(0)}>Cancel</button>
                   <button type="button" className="danger" onClick={() => setDeleteStep(2)}>Continue</button>
@@ -529,7 +541,8 @@ export default function BusinessDetailPage() {
             ) : (
               <>
                 <h3>Confirm deletion</h3>
-                <p>Type <strong>{displayName}</strong> to confirm.</p>
+                <p>Type <strong>{displayName}</strong> to permanently delete this business and its stored images.</p>
+                <p>{mediaDeletionWarning(business.images.length)}</p>
                 <input value={deleteConfirmName} onChange={(e) => setDeleteConfirmName(e.target.value)} placeholder={displayName} />
                 <div className="modal-actions">
                   <button type="button" className="secondary" onClick={() => setDeleteStep(1)}>Back</button>
