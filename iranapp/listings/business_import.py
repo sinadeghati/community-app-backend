@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import re
 import unicodedata
@@ -152,6 +153,10 @@ class _KeyIndex:
         self.phones: dict[str, str] = {}
         self.addresses: dict[str, str] = {}
         self.coordinates: dict[str, str] = {}
+        self.source_listing_ids: dict[str, int] = {}
+        self.phone_listing_ids: dict[str, int] = {}
+        self.address_listing_ids: dict[str, int] = {}
+        self.coordinate_listing_ids: dict[str, int] = {}
 
     def match(self, keys: _MatchKeys) -> str | None:
         if keys.source_id and keys.source_id in self.source_ids:
@@ -170,7 +175,18 @@ class _KeyIndex:
             )
         return None
 
-    def add(self, keys: _MatchKeys, label: str) -> None:
+    def existing_listing_id(self, keys: _MatchKeys) -> int | None:
+        if keys.source_id and keys.source_id in self.source_listing_ids:
+            return self.source_listing_ids[keys.source_id]
+        if keys.phone and keys.phone in self.phone_listing_ids:
+            return self.phone_listing_ids[keys.phone]
+        if keys.address and keys.address in self.address_listing_ids:
+            return self.address_listing_ids[keys.address]
+        if keys.coordinates and keys.coordinates in self.coordinate_listing_ids:
+            return self.coordinate_listing_ids[keys.coordinates]
+        return None
+
+    def add(self, keys: _MatchKeys, label: str, listing_id: int | None = None) -> None:
         if keys.source_id and keys.source_id not in self.source_ids:
             self.source_ids[keys.source_id] = label
         if keys.phone and keys.phone not in self.phones:
@@ -179,6 +195,16 @@ class _KeyIndex:
             self.addresses[keys.address] = label
         if keys.coordinates and keys.coordinates not in self.coordinates:
             self.coordinates[keys.coordinates] = label
+        if listing_id is None:
+            return
+        if keys.source_id and keys.source_id not in self.source_listing_ids:
+            self.source_listing_ids[keys.source_id] = listing_id
+        if keys.phone and keys.phone not in self.phone_listing_ids:
+            self.phone_listing_ids[keys.phone] = listing_id
+        if keys.address and keys.address not in self.address_listing_ids:
+            self.address_listing_ids[keys.address] = listing_id
+        if keys.coordinates and keys.coordinates not in self.coordinate_listing_ids:
+            self.coordinate_listing_ids[keys.coordinates] = listing_id
 
 
 def parse_business_csv(csv_path: str) -> list[tuple[int, dict[str, str]]]:
@@ -293,7 +319,7 @@ def apply_import_plan(plan: ImportPlan) -> int:
                     is_sponsored=False,
                     premium_status=Listing.PremiumStatus.NONE,
                     verified_badge=False,
-                    import_source_id=record.source_id,
+                    import_source_id=stored_source_id(record),
                     import_source_category=record.source_category,
                 )
             return len(plan.valid)
@@ -370,6 +396,77 @@ def format_report(plan: ImportPlan, *, created: int, applied: bool) -> str:
     else:
         lines.append("-")
     return "\n".join(lines)
+
+
+def normalize_match_label(value: str) -> str:
+    text = unicodedata.normalize("NFKD", value or "")
+    text = "".join(character for character in text if not unicodedata.combining(character))
+    text = text.casefold()
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+def stable_source_id(record: PreparedListing) -> str:
+    payload = "\n".join(
+        [
+            normalize_match_label(record.business_name),
+            normalize_match_label(record.address),
+            normalize_match_label(record.city),
+            normalize_match_label(record.state),
+        ]
+    )
+    return "csv-" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
+def stored_source_id(record: PreparedListing) -> str:
+    return record.source_id or stable_source_id(record)
+
+
+@dataclass
+class BatchImageTargets:
+    listings: dict[int, Listing]
+    aliases: dict[str, list[Listing]]
+
+
+def image_targets_for_csv(csv_text: str) -> BatchImageTargets:
+    """Listings in this CSV that images may use. This does not write."""
+    rows = parse_business_csv_content((csv_text or "").encode("utf-8"))
+    index = _KeyIndex()
+    _index_existing_listings(index)
+    listings: dict[int, Listing] = {}
+    aliases: dict[str, list[Listing]] = {}
+
+    def remember(listing: Listing, *labels: str) -> None:
+        listings[listing.id] = listing
+        for label in labels:
+            key = normalize_match_label(label)
+            if not key:
+                continue
+            bucket = aliases.setdefault(key, [])
+            if all(item.id != listing.id for item in bucket):
+                bucket.append(listing)
+
+    for row_number, cells in rows:
+        prepared, issues = _prepare_row(row_number, cells)
+        if issues or prepared is None:
+            continue
+        keys = _keys_for_prepared(prepared)
+        if index.match(keys):
+            existing_id = index.existing_listing_id(keys)
+            if existing_id:
+                listing = Listing.objects.filter(pk=existing_id).first()
+                if listing is not None:
+                    remember(
+                        listing,
+                        listing.business_name,
+                        listing.title,
+                        prepared.business_name,
+                    )
+            continue
+        listing = Listing.objects.filter(import_source_id=stored_source_id(prepared)).first()
+        if listing is not None:
+            remember(listing, listing.business_name, listing.title, prepared.business_name)
+        index.add(keys, f"earlier row {row_number}")
+    return BatchImageTargets(listings=listings, aliases=aliases)
 
 
 def _header_key(name: str | None) -> str:
@@ -565,7 +662,7 @@ def _index_existing_listings(index: _KeyIndex) -> None:
                 name, row["city"] or "", row["latitude"], row["longitude"]
             ),
         )
-        index.add(keys, f"existing listing {row['id']}")
+        index.add(keys, f"existing listing {row['id']}", listing_id=row["id"])
 
 
 def _keys_for_prepared(record: PreparedListing) -> _MatchKeys:

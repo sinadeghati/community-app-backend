@@ -20,6 +20,7 @@ from listings.business_import import (
     apply_import_plan,
     build_import_plan,
     parse_business_csv_content,
+    stored_source_id,
 )
 
 
@@ -250,6 +251,7 @@ class AdminBusinessImportApplyView(AdminAPIMixin, APIView):
                         "business_name": record.business_name,
                         "category": record.category,
                         "source_category": record.source_category,
+                        "source_id": stored_source_id(record),
                     }
                     for record in plan.valid
                 ]

@@ -11,10 +11,12 @@ from rest_framework.views import APIView
 from korook_admin.audit import log_admin_action
 from korook_admin.image_zip_import import (
     ImageArchiveError,
+    apply_image_decisions,
     apply_image_zip_plan,
     build_image_zip_plan,
     source_ids_in_batch_csv,
 )
+from listings.business_import import ImportFileError, image_targets_for_csv
 from korook_admin.mixins import AdminAPIMixin
 from korook_platform.models import BusinessImageImport, BusinessImportBatch
 
@@ -40,6 +42,7 @@ def _store_plan(record: BusinessImageImport, plan) -> None:
 
 class BusinessImageImportSerializer(serializers.ModelSerializer):
     can_import = serializers.SerializerMethodField()
+    candidates = serializers.SerializerMethodField()
 
     class Meta:
         model = BusinessImageImport
@@ -56,6 +59,7 @@ class BusinessImageImportSerializer(serializers.ModelSerializer):
             "missing_count",
             "created_image_count",
             "can_import",
+            "candidates",
             "files",
             "errors",
             "missing",
@@ -65,6 +69,20 @@ class BusinessImageImportSerializer(serializers.ModelSerializer):
 
     def get_can_import(self, obj):
         return (obj.create_count + obj.replace_count) > 0 and obj.applied_at is None
+
+    def get_candidates(self, obj):
+        try:
+            targets = image_targets_for_csv(obj.batch.source_csv or "")
+        except ImportFileError:
+            return []
+        return [
+            {
+                "listing_id": listing.id,
+                "business_name": listing.business_name or listing.title,
+                "city": listing.city,
+            }
+            for listing in targets.listings.values()
+        ]
 
 
 class AdminBusinessImageZipView(AdminAPIMixin, APIView):
@@ -96,6 +114,7 @@ class AdminBusinessImageZipView(AdminAPIMixin, APIView):
                 archive,
                 batch_source_ids=source_ids_in_batch_csv(batch.source_csv),
                 replace_existing=replace_existing,
+                csv_text=batch.source_csv,
             )
         except ImageArchiveError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -144,15 +163,29 @@ class AdminBusinessImageZipApplyView(AdminAPIMixin, APIView):
                 if record.applied_at is not None:
                     return Response(BusinessImageImportSerializer(record).data)
                 archive = bytes(record.archive)
+                source_ids = source_ids_in_batch_csv(record.batch.source_csv)
+                decisions = request.data.get("decisions") or []
                 plan = build_image_zip_plan(
                     archive,
-                    batch_source_ids=source_ids_in_batch_csv(record.batch.source_csv),
+                    batch_source_ids=source_ids,
+                    replace_existing=record.replace_existing,
+                    csv_text=record.batch.source_csv,
+                )
+                apply_image_decisions(
+                    plan,
+                    decisions,
                     replace_existing=record.replace_existing,
                 )
                 created = apply_image_zip_plan(plan, uploaded_by=request.user)
                 fresh = build_image_zip_plan(
                     archive,
-                    batch_source_ids=source_ids_in_batch_csv(record.batch.source_csv),
+                    batch_source_ids=source_ids,
+                    replace_existing=record.replace_existing,
+                    csv_text=record.batch.source_csv,
+                )
+                apply_image_decisions(
+                    fresh,
+                    decisions,
                     replace_existing=record.replace_existing,
                 )
                 _store_plan(record, fresh)

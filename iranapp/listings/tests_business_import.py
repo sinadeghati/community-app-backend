@@ -1040,6 +1040,41 @@ class BusinessImportTests(TestCase):
         self.assertEqual(created.import_source_category, "Restaurant")
         self.assertEqual(Listing.objects.count(), 2)
 
+    def test_blank_source_id_is_assigned_only_on_new_drafts(self):
+        existing = self.existing(import_source_id="src-kept", phone="(619) 555-0177")
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="New Draft",
+                    address="1 New St",
+                    city="San Diego",
+                    state="CA",
+                    source_id="",
+                    phone="(619) 555-0188",
+                ),
+                self.row(
+                    business_name="Existing Business",
+                    address="9 Harbor Dr",
+                    city="San Diego",
+                    state="CA",
+                    source_id="",
+                    phone="(619) 555-0177",
+                ),
+            ]
+        )
+        output = self.run_import(path, apply=True)
+        self.assertIn("created: 1", output)
+        created = Listing.objects.get(business_name="New Draft")
+        self.assertTrue(created.import_source_id.startswith("csv-"))
+        existing.refresh_from_db()
+        self.assertEqual(existing.import_source_id, "src-kept")
+        self.assertEqual(existing.status, Listing.Status.PUBLISHED)
+        repeated = self.run_import(path, apply=True)
+        self.assertIn("created: 0", repeated)
+        created.refresh_from_db()
+        self.assertTrue(created.import_source_id.startswith("csv-"))
+        self.assertEqual(Listing.objects.filter(business_name="New Draft").count(), 1)
+
     def test_apply_allows_normalized_staging_environment_name(self):
         for index, name in enumerate(("Staging", "staging", "STAGING"), start=1):
             with self.subTest(environment=name):

@@ -10,6 +10,9 @@ type ImportIssue = {
 type CreatedRow = {
   row_number: number;
   business_name: string;
+  category?: string;
+  source_category?: string;
+  source_id?: string;
 };
 
 type ImportSummary = {
@@ -273,6 +276,8 @@ function CreatedTable({ rows }: { rows: CreatedRow[] }) {
               <tr>
                 <th>Row</th>
                 <th>Business</th>
+                <th>Category</th>
+                <th>Source category</th>
               </tr>
             </thead>
             <tbody>
@@ -280,6 +285,8 @@ function CreatedTable({ rows }: { rows: CreatedRow[] }) {
                 <tr key={`created-${row.row_number}`}>
                   <td>{row.row_number}</td>
                   <td>{row.business_name}</td>
+                  <td>{row.category || "—"}</td>
+                  <td>{row.source_category || "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -293,10 +300,18 @@ function CreatedTable({ rows }: { rows: CreatedRow[] }) {
 type ImageFileRow = {
   path: string;
   source_id: string;
+  listing_id: number | null;
   business_name: string;
   role: string;
   action: string;
   reason: string;
+  match_method: string;
+};
+
+type ImageCandidate = {
+  listing_id: number;
+  business_name: string;
+  city: string;
 };
 
 type ImagePreview = {
@@ -310,9 +325,16 @@ type ImagePreview = {
   missing_count: number;
   created_image_count: number;
   can_import: boolean;
+  candidates: ImageCandidate[];
   files: ImageFileRow[];
   errors: { path: string; reason: string }[];
   missing: { source_id: string; business_name: string; reason: string }[];
+};
+
+type ImageDecision = {
+  path: string;
+  listing_id: number;
+  role: string;
 };
 
 function ImageZipSection({ batchId }: { batchId: number }) {
@@ -325,6 +347,7 @@ function ImageZipSection({ batchId }: { batchId: number }) {
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [decisions, setDecisions] = useState<Record<string, ImageDecision>>({});
 
   const previewZip = () => {
     if (!file) return;
@@ -337,6 +360,7 @@ function ImageZipSection({ batchId }: { batchId: number }) {
     apiUpload<ImagePreview>(`/admin/business-imports/${batchId}/images/`, body)
       .then((data) => {
         setPreview(data);
+        setDecisions({});
         setFile(null);
         setFileKey((current) => current + 1);
         setMessage("Image preview saved. No images were imported.");
@@ -345,13 +369,14 @@ function ImageZipSection({ batchId }: { batchId: number }) {
       .finally(() => setRunning(false));
   };
 
+  const approvedDecisions = Object.values(decisions).filter((decision) => decision.listing_id);
   const importImages = () => {
-    if (!preview?.can_import) return;
+    if (!preview || (!preview.can_import && approvedDecisions.length === 0)) return;
     setApplying(true);
     setError("");
     apiFetch<ImagePreview>(
       `/admin/business-imports/${batchId}/images/${preview.id}/apply/`,
-      { method: "POST" }
+      { method: "POST", body: JSON.stringify({ decisions: approvedDecisions }) }
     )
       .then((data) => {
         setPreview(data);
@@ -370,10 +395,12 @@ function ImageZipSection({ batchId }: { batchId: number }) {
     <section className="panel import-report">
       <h2>Image ZIP</h2>
       <p className="muted">
-        Upload a ZIP of images Korook has the right to use. Each folder name
-        must be the CSV source ID, with logo, cover, and gallery files inside.
-        This does not download images from other websites. Existing images stay
-        in place unless you explicitly replace logo and cover.
+        Upload a ZIP of images Korook has the right to use. Source ID folders
+        still work. A flat ZIP can match a source ID, listing ID, or the one
+        business in this batch with that name. Logo and cover are read from the
+        filename; other files are gallery images. Ambiguous files stay
+        unassigned until you choose a business. This does not download images.
+        Existing images stay in place unless you explicitly replace logo and cover.
       </p>
       <StatusBanner error={error} message={message} />
       <div className="bulk-actions">
@@ -417,12 +444,24 @@ function ImageZipSection({ batchId }: { batchId: number }) {
           </div>
           <button
             type="button"
-            disabled={!preview.can_import || applying}
+            disabled={(!preview.can_import && approvedDecisions.length === 0) || applying}
             onClick={() => setConfirming(true)}
           >
             Import images
           </button>
-          <PathTable title="Matched files" rows={preview.files.map((row) => ({ path: row.path, reason: `${row.business_name} · ${row.role} · ${row.action}${row.reason ? ` · ${row.reason}` : ""}` }))} />
+          <ImageMatchTable
+            rows={preview.files}
+            candidates={preview.candidates}
+            decisions={decisions}
+            onDecision={(path, decision) => {
+              setDecisions((current) => {
+                const next = { ...current };
+                if (!decision) delete next[path];
+                else next[path] = decision;
+                return next;
+              });
+            }}
+          />
           <PathTable title="Errors" rows={preview.errors} />
           <PathTable title="Missing files" rows={preview.missing.map((row) => ({ path: row.source_id, reason: row.reason }))} />
         </div>
@@ -442,6 +481,9 @@ function ImageZipSection({ batchId }: { batchId: number }) {
               {preview.replace_existing
                 ? "You approved replacement. Previous logo and cover images are kept as gallery images."
                 : "Existing logo and cover images will be kept. Duplicate files will be skipped."}
+              {approvedDecisions.length > 0
+                ? ` ${approvedDecisions.length} unassigned ${approvedDecisions.length === 1 ? "file is" : "files are"} included by your selection.`
+                : " Unassigned files stay unassigned."}
             </p>
             <div className="modal-actions">
               <button type="button" className="secondary" disabled={applying} onClick={() => setConfirming(false)}>
@@ -455,6 +497,101 @@ function ImageZipSection({ batchId }: { batchId: number }) {
         </div>
       ) : null}
     </section>
+  );
+}
+
+function ImageMatchTable({
+  rows,
+  candidates,
+  decisions,
+  onDecision,
+}: {
+  rows: ImageFileRow[];
+  candidates: ImageCandidate[];
+  decisions: Record<string, ImageDecision>;
+  onDecision: (path: string, decision: ImageDecision | null) => void;
+}) {
+  return (
+    <div>
+      <h3>Image matches</h3>
+      {rows.length === 0 ? (
+        <p className="muted">None</p>
+      ) : (
+        <div className="report-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Business</th>
+                <th>Role</th>
+                <th>Match</th>
+                <th>Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={`${row.path}-${row.action}`}>
+                  <td>{row.path}</td>
+                  <td>
+                    {row.action === "needs_review" ? (
+                      <select
+                        aria-label={`Business for ${row.path}`}
+                        value={decisions[row.path]?.listing_id || ""}
+                        onChange={(event) => {
+                          const listingId = Number(event.target.value);
+                          if (!listingId) {
+                            onDecision(row.path, null);
+                            return;
+                          }
+                          onDecision(row.path, {
+                            path: row.path,
+                            listing_id: listingId,
+                            role: decisions[row.path]?.role || row.role || "gallery",
+                          });
+                        }}
+                      >
+                        <option value="">Unassigned</option>
+                        {candidates.map((candidate) => (
+                          <option key={candidate.listing_id} value={candidate.listing_id}>
+                            {candidate.business_name} · {candidate.city}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      row.business_name || "—"
+                    )}
+                  </td>
+                  <td>
+                    {row.action === "needs_review" ? (
+                      <select
+                        aria-label={`Role for ${row.path}`}
+                        value={decisions[row.path]?.role || row.role || "gallery"}
+                        onChange={(event) => {
+                          const current = decisions[row.path];
+                          onDecision(row.path, {
+                            path: row.path,
+                            listing_id: current?.listing_id || 0,
+                            role: event.target.value,
+                          });
+                        }}
+                      >
+                        <option value="logo">logo</option>
+                        <option value="cover">cover</option>
+                        <option value="gallery">gallery</option>
+                      </select>
+                    ) : (
+                      row.role
+                    )}
+                  </td>
+                  <td>{row.match_method || "—"}</td>
+                  <td>{row.reason ? `${row.action}: ${row.reason}` : row.action}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }
 
