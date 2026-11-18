@@ -27,6 +27,17 @@ const DETAIL_STATUS_FIELD_OMIT = {
   contact: true,
 };
 
+type LocationPreview = {
+  stored_address: string;
+  matched_address: string;
+  latitude: number | null;
+  longitude: number | null;
+  acceptable: boolean;
+  warning: string;
+  provider: string;
+  has_existing_coordinates: boolean;
+};
+
 type AuditRow = {
   id: number;
   actor_username: string;
@@ -68,6 +79,10 @@ export default function BusinessDetailPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [geocoding, setGeocoding] = useState(false);
   const [geocodeError, setGeocodeError] = useState("");
+  const [locationPreview, setLocationPreview] = useState<LocationPreview | null>(null);
+  const [previewingLocation, setPreviewingLocation] = useState(false);
+  const [approvingLocation, setApprovingLocation] = useState(false);
+  const [confirmLocation, setConfirmLocation] = useState(false);
   const [deleteStep, setDeleteStep] = useState<0 | 1 | 2>(0);
   const [deleteConfirmName, setDeleteConfirmName] = useState("");
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState("");
@@ -242,6 +257,67 @@ export default function BusinessDetailPage() {
     setMessage("Address fields updated from search. Click Save changes to persist.");
   };
 
+  const handlePreviewLocation = async () => {
+    if (!business || business.status !== "draft" || previewingLocation) return;
+    setPreviewingLocation(true);
+    setGeocodeError("");
+    setConfirmLocation(false);
+    try {
+      const preview = await apiFetch<LocationPreview>(
+        `/admin/businesses/${business.id}/location-preview/`,
+        { method: "POST", body: JSON.stringify({}) }
+      );
+      setLocationPreview(preview);
+    } catch (e) {
+      setLocationPreview(null);
+      setGeocodeError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPreviewingLocation(false);
+    }
+  };
+
+  const handleApproveLocation = async () => {
+    if (!business || !form || !locationPreview?.acceptable || locationPreview.latitude == null || locationPreview.longitude == null) {
+      return;
+    }
+    setApprovingLocation(true);
+    setError("");
+    try {
+      const saved = await apiFetch<{ latitude: number; longitude: number }>(
+        `/admin/businesses/${business.id}/location-approval/`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            latitude: locationPreview.latitude,
+            longitude: locationPreview.longitude,
+            replace_existing: locationPreview.has_existing_coordinates,
+          }),
+        }
+      );
+      const wasClean = lastSavedSnapshot === businessFormMainSnapshot(form);
+      const next = {
+        ...form,
+        latitude: String(saved.latitude),
+        longitude: String(saved.longitude),
+      };
+      setForm(next);
+      if (wasClean) setLastSavedSnapshot(businessFormMainSnapshot(next));
+      setBusiness((current) =>
+        current
+          ? { ...current, latitude: saved.latitude, longitude: saved.longitude }
+          : current
+      );
+      setConfirmLocation(false);
+      setLocationPreview(null);
+      setMessage("Approved coordinates saved. The address was not changed.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setConfirmLocation(false);
+    } finally {
+      setApprovingLocation(false);
+    }
+  };
+
   const handleGeocode = async () => {
     if (!form) return;
     const requiredMessage = validateBusinessFormRequired(form);
@@ -388,16 +464,48 @@ export default function BusinessDetailPage() {
                   <input value={form.longitude} onChange={(e) => updateField("longitude", e.target.value)} />
                 </label>
               </div>
-              <button
-                type="button"
-                className="button-link secondary geocode-button"
-                onClick={handleGeocode}
-                disabled={geocoding}
-              >
-                {geocoding ? "Geocoding…" : "Geocode address"}
-              </button>
+              {business.status !== "draft" ? (
+                <button
+                  type="button"
+                  className="button-link secondary geocode-button"
+                  onClick={handleGeocode}
+                  disabled={geocoding}
+                >
+                  {geocoding ? "Geocoding…" : "Geocode address"}
+                </button>
+              ) : null}
               {geocodeError ? <small className="field-error">{geocodeError}</small> : null}
             </div>
+            {business.status === "draft" ? (
+              <div className="form-field span-2">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={handlePreviewLocation}
+                  disabled={previewingLocation || approvingLocation}
+                >
+                  {previewingLocation ? "Checking location…" : "Preview Location"}
+                </button>
+                {locationPreview ? (
+                  <div>
+                    <p>Stored address: {locationPreview.stored_address}</p>
+                    <p>Matched address from {locationPreview.provider}: {locationPreview.matched_address || "No match"}</p>
+                    <p>
+                      Proposed coordinates:{" "}
+                      {locationPreview.latitude != null && locationPreview.longitude != null
+                        ? `${locationPreview.latitude}, ${locationPreview.longitude}`
+                        : "None"}
+                    </p>
+                    {locationPreview.warning ? <p className="error">{locationPreview.warning}</p> : null}
+                    {locationPreview.acceptable ? (
+                      <button type="button" onClick={() => setConfirmLocation(true)} disabled={approvingLocation}>
+                        Approve Location
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </section>
 
@@ -524,6 +632,29 @@ export default function BusinessDetailPage() {
           </table>
         )}
       </section>
+
+      {confirmLocation && locationPreview ? (
+        <div className="modal-backdrop">
+          <div className="modal-card" role="dialog" aria-modal="true">
+            <h3>Approve location?</h3>
+            <p>
+              Save {locationPreview.latitude}, {locationPreview.longitude} for <strong>{displayName}</strong>.
+              The address and source category stay unchanged.
+            </p>
+            {locationPreview.has_existing_coordinates ? (
+              <p>This replaces the coordinates already stored for this draft.</p>
+            ) : null}
+            <div className="modal-actions">
+              <button type="button" className="secondary" disabled={approvingLocation} onClick={() => setConfirmLocation(false)}>
+                Cancel
+              </button>
+              <button type="button" disabled={approvingLocation} onClick={handleApproveLocation}>
+                {approvingLocation ? "Saving…" : "Approve Location"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {deleteStep > 0 ? (
         <div className="modal-backdrop">

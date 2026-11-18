@@ -29,6 +29,10 @@ from .image_zip_views import (
     AdminBusinessImageZipApplyView,
     AdminBusinessImageZipView,
 )
+from .location_views import (
+    AdminBusinessLocationApprovalView,
+    AdminBusinessLocationPreviewView,
+)
 from .import_views import (
     AdminBusinessImportApplyView,
     AdminBusinessImportDetailView,
@@ -109,6 +113,16 @@ urlpatterns = [
         name="admin-businesses-bulk-status",
     ),
     path("businesses/geocode/", AdminBusinessGeocodeView.as_view(), name="admin-businesses-geocode"),
+    path(
+        "businesses/<int:business_id>/location-preview/",
+        AdminBusinessLocationPreviewView.as_view(),
+        name="admin-businesses-location-preview",
+    ),
+    path(
+        "businesses/<int:business_id>/location-approval/",
+        AdminBusinessLocationApprovalView.as_view(),
+        name="admin-businesses-location-approval",
+    ),
     path("businesses/<int:business_id>/", AdminBusinessDetailView.as_view(), name="admin-businesses-detail"),
     path("businesses/<int:business_id>/images/", AdminBusinessImageView.as_view(), name="admin-businesses-images"),
     path(

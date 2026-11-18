@@ -131,6 +131,14 @@ class NominatimClientTests(TestCase):
         self.assertEqual(second, [{"place_id": 1}])
         self.assertEqual(mock_urlopen.call_count, 1)
 
+    @patch("geocode.nominatim.urllib.request.urlopen")
+    def test_shared_limit_blocks_the_request_without_a_database_lock(self, mock_urlopen):
+        from geocode.nominatim import GeocodeUpstreamError, search_nominatim
+
+        with self.assertRaises(GeocodeUpstreamError):
+            search_nominatim({"q": "100 Harbor Drive"})
+        mock_urlopen.assert_not_called()
+
     def test_normalize_filters_unknown_params(self):
         from geocode.nominatim import normalize_query_params
 

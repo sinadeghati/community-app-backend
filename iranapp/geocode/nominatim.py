@@ -10,8 +10,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from datetime import timedelta
+
 from django.conf import settings
 from django.core.cache import cache
+from django.db import connection, transaction
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -109,10 +113,6 @@ def _client_rate_limit_key(client_ip: str) -> str:
     return f"geocode:rl:client:{client_ip}"
 
 
-def _upstream_rate_limit_key() -> str:
-    return "geocode:rl:upstream:last_request"
-
-
 def enforce_client_rate_limit(client_ip: str) -> None:
     limit = get_client_rate_limit_per_minute()
     if limit <= 0:
@@ -125,19 +125,51 @@ def enforce_client_rate_limit(client_ip: str) -> None:
     cache.set(key, count + 1, 60)
 
 
-def _wait_for_upstream_slot() -> None:
-    min_interval = get_upstream_min_interval_seconds()
-    if min_interval <= 0:
-        return
+def _wait_for_upstream_slot() -> bool:
+    """Reserve the shared Nominatim slot. Returns whether this call holds it.
 
-    key = _upstream_rate_limit_key()
-    last_request = cache.get(key)
-    if last_request is not None:
-        elapsed = time.monotonic() - float(last_request)
-        if elapsed < min_interval:
-            time.sleep(min_interval - elapsed)
+    The reservation row is locked in the database. A process-local cache cannot
+    make this guarantee, so geocoding stops instead of calling Nominatim when
+    the database cannot lock that row.
+    """
+    interval = get_upstream_min_interval_seconds()
+    if interval <= 0:
+        return False
+    if not connection.features.has_select_for_update:
+        raise GeocodeUpstreamError(
+            "Geocoding is unavailable because this database cannot share "
+            "the one-request-per-second Nominatim limit across processes."
+        )
 
-    cache.set(key, time.monotonic(), max(int(min_interval * 2), 2))
+    from geocode.models import GeocodeUpstreamSlot
+
+    lease = timedelta(seconds=DEFAULT_TIMEOUT_SECONDS + interval)
+    with transaction.atomic():
+        slot = GeocodeUpstreamSlot.objects.select_for_update().filter(pk=1).first()
+        now = timezone.now()
+        if slot is None:
+            GeocodeUpstreamSlot.objects.create(pk=1, available_at=now)
+            slot = GeocodeUpstreamSlot.objects.select_for_update().get(pk=1)
+        start = slot.available_at if slot.available_at > now else now
+        slot.available_at = start + lease
+        slot.save(update_fields=["available_at"])
+    delay = (start - timezone.now()).total_seconds()
+    if delay > 0:
+        time.sleep(delay)
+    return True
+
+
+def _release_upstream_slot(interval: float) -> None:
+    from geocode.models import GeocodeUpstreamSlot
+
+    with transaction.atomic():
+        slot = GeocodeUpstreamSlot.objects.select_for_update().filter(pk=1).first()
+        if slot is None:
+            return
+        release_at = timezone.now() + timedelta(seconds=interval)
+        if release_at < slot.available_at:
+            slot.available_at = release_at
+            slot.save(update_fields=["available_at"])
 
 
 def search_nominatim(
@@ -167,8 +199,15 @@ def search_nominatim(
         method="GET",
     )
 
-    _wait_for_upstream_slot()
+    held_slot = _wait_for_upstream_slot()
+    try:
+        return _fetch_nominatim(request, cache_key)
+    finally:
+        if held_slot:
+            _release_upstream_slot(get_upstream_min_interval_seconds())
 
+
+def _fetch_nominatim(request, cache_key: str) -> list[dict]:
     try:
         with urllib.request.urlopen(request, timeout=DEFAULT_TIMEOUT_SECONDS) as response:
             body = response.read().decode("utf-8")

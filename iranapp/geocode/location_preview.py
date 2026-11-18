@@ -1,0 +1,40 @@
+"""Staff preview of a precise location. Preview does not save the business."""
+
+from geocode.location_match import choose_location_candidate, extract_zip
+from geocode.nominatim import search_nominatim
+
+
+def preview_address(
+    *,
+    address: str,
+    city: str,
+    state: str,
+    client_ip: str = "",
+) -> dict:
+    stored_address = ", ".join(
+        part.strip() for part in (address, city, state) if part and part.strip()
+    )
+    street = (address or "").split(",")[0].strip()
+    params = {
+        "street": street,
+        "city": city.strip(),
+        "state": state.strip(),
+        "countrycodes": "us",
+        "limit": "5",
+        "addressdetails": "1",
+        "format": "json",
+    }
+    zip_code = extract_zip(address)
+    if zip_code:
+        params["postalcode"] = zip_code
+    results = search_nominatim(params, client_ip=client_ip)
+    candidate = choose_location_candidate(address, city, state, results)
+    return {
+        "stored_address": stored_address,
+        "matched_address": candidate.matched_address,
+        "latitude": candidate.latitude,
+        "longitude": candidate.longitude,
+        "acceptable": candidate.acceptable,
+        "warning": candidate.warning,
+        "provider": "Nominatim",
+    }
