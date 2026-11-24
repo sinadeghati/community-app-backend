@@ -27,6 +27,33 @@ def house_result(**changes):
     return result
 
 
+def la_jolla_result(**changes):
+    result = {
+        "display_name": (
+            "7848 Girard Avenue, Village of La Jolla, La Jolla, San Diego, "
+            "San Diego County, California, 92037, United States"
+        ),
+        "lat": "32.8458418",
+        "lon": "-117.2743168",
+        "class": "building",
+        "addresstype": "house",
+        "address": {
+            "house_number": "7848",
+            "road": "Girard Avenue",
+            "neighbourhood": "Village of La Jolla",
+            "suburb": "La Jolla",
+            "city": "San Diego",
+            "county": "San Diego County",
+            "state": "California",
+            "ISO3166-2-lvl4": "US-CA",
+            "postcode": "92037",
+            "country": "United States",
+        },
+    }
+    result.update(changes)
+    return result
+
+
 @override_settings(GEOCODE_UPSTREAM_MIN_INTERVAL_SECONDS=0)
 class LocationPreviewTests(TestCase):
     def setUp(self):
@@ -131,6 +158,78 @@ class LocationPreviewTests(TestCase):
         )
         self.assertFalse(candidate.acceptable)
         self.assertIn("downtown", candidate.warning)
+
+    def test_la_jolla_suburb_matches_without_saving(self):
+        listing = Listing.objects.create(
+            user=self.staff,
+            title="Taba Rug Gallery",
+            business_name="Taba Rug Gallery",
+            address="7848 Girard Ave",
+            city="La Jolla",
+            state="CA",
+            contact_info="taba@example.com",
+            category="Retail",
+            status=Listing.Status.DRAFT,
+        )
+        with patch(
+            "geocode.location_preview.search_nominatim",
+            return_value=[la_jolla_result()],
+        ):
+            preview = self.client.post(f"/api/admin/businesses/{listing.id}/location-preview/")
+        listing.refresh_from_db()
+        self.assertEqual(preview.status_code, 200)
+        self.assertTrue(preview.json()["acceptable"])
+        self.assertIsNone(listing.latitude)
+        self.assertIsNone(listing.longitude)
+        self.assertEqual(listing.address, "7848 Girard Ave")
+        self.assertEqual(listing.city, "La Jolla")
+
+    def test_locality_component_must_match_exactly(self):
+        result = la_jolla_result()
+        accepted = choose_location_candidate("7848 Girard Ave", "San Diego", "CA", [result])
+        self.assertTrue(accepted.acceptable)
+        rejected = choose_location_candidate("7848 Girard Ave", "Pacific Beach", "CA", [result])
+        self.assertFalse(rejected.acceptable)
+        self.assertIn("city", rejected.warning)
+        for stored_city in ("San Diego County", "California", "92037", "United States", "Jolla"):
+            candidate = choose_location_candidate("7848 Girard Ave", stored_city, "CA", [result])
+            self.assertFalse(candidate.acceptable, stored_city)
+            self.assertIn("city", candidate.warning)
+
+    def test_wrong_street_state_zip_and_zero_coordinates_are_rejected(self):
+        base = "7848 Girard Ave, La Jolla, CA 92037"
+        wrong_number = la_jolla_result()
+        wrong_number["address"] = {**wrong_number["address"], "house_number": "7800"}
+        number = choose_location_candidate(base, "La Jolla", "CA", [wrong_number])
+        self.assertFalse(number.acceptable)
+        self.assertIn("street number", number.warning)
+
+        wrong_street = la_jolla_result()
+        wrong_street["address"] = {**wrong_street["address"], "road": "Prospect Street"}
+        street = choose_location_candidate(base, "La Jolla", "CA", [wrong_street])
+        self.assertFalse(street.acceptable)
+        self.assertIn("street name", street.warning)
+
+        wrong_state = la_jolla_result()
+        wrong_state["address"] = {
+            **wrong_state["address"],
+            "state": "Nevada",
+            "ISO3166-2-lvl4": "US-NV",
+        }
+        state = choose_location_candidate(base, "La Jolla", "CA", [wrong_state])
+        self.assertFalse(state.acceptable)
+        self.assertIn("state", state.warning)
+
+        wrong_zip = la_jolla_result()
+        wrong_zip["address"] = {**wrong_zip["address"], "postcode": "92101"}
+        zip_code = choose_location_candidate(base, "La Jolla", "CA", [wrong_zip])
+        self.assertFalse(zip_code.acceptable)
+        self.assertIn("ZIP", zip_code.warning)
+
+        zero = la_jolla_result(lat="0", lon="0")
+        origin = choose_location_candidate(base, "La Jolla", "CA", [zero])
+        self.assertFalse(origin.acceptable)
+        self.assertIn("0,0", origin.warning)
 
     def test_city_center_is_rejected(self):
         center = {

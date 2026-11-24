@@ -95,12 +95,29 @@ def _state_code(value: str) -> str:
     return text.casefold()
 
 
-def _result_city(address: dict) -> str:
-    for key in ("city", "town", "village", "municipality", "hamlet"):
-        value = str(address.get(key) or "").strip()
+_LOCALITY_KEYS = (
+    "city",
+    "town",
+    "village",
+    "municipality",
+    "hamlet",
+    "suburb",
+    "neighbourhood",
+    "city_district",
+    "borough",
+    "quarter",
+    "locality",
+)
+
+
+def _locality_names(address: dict) -> set[str]:
+    """Exact locality labels. County, state, postcode, and country are excluded."""
+    names: set[str] = set()
+    for key in _LOCALITY_KEYS:
+        value = str(address.get(key) or "").strip().casefold()
         if value:
-            return value
-    return ""
+            names.add(value)
+    return names
 
 
 def _is_placeholder(latitude: float, longitude: float) -> bool:
@@ -149,8 +166,8 @@ def _evaluate_one(address: str, city: str, state: str, result: dict) -> Location
     if not stored_street or stored_street != result_street:
         problems.append("street name")
 
-    result_city = _result_city(details)
-    if not city.strip() or result_city.casefold() != city.strip().casefold():
+    stored_city = city.strip().casefold()
+    if not stored_city or stored_city not in _locality_names(details):
         problems.append("city")
 
     result_state = _state_code(str(details.get("ISO3166-2-lvl4") or details.get("state") or ""))
