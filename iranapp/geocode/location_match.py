@@ -60,9 +60,36 @@ class LocationCandidate:
     longitude: float | None
 
 
+_ZIP_TOKEN = re.compile(r"\b(\d{5})(?:-\d{4})?\b")
+
+
+def zip_codes_in_address(address: str) -> list[str]:
+    """Return ZIP codes in the address, excluding a leading house number.
+
+    A five-digit house number is not treated as a ZIP. Distinct values keep
+    their original order. The result is empty when the ZIP is ambiguous.
+    """
+    text = address or ""
+    house = ""
+    house_match = re.match(r"\s*(\d+)", text.split(",")[0])
+    if house_match:
+        house = house_match.group(1)
+    found: list[str] = []
+    for match in _ZIP_TOKEN.finditer(text):
+        value = match.group(1)
+        prefix = text[: match.start()]
+        if value == house and prefix.strip() == "":
+            continue
+        if value not in found:
+            found.append(value)
+    return found
+
+
 def extract_zip(address: str) -> str:
-    match = re.search(r"\b(\d{5})(?:-\d{4})?\b", address or "")
-    return match.group(1) if match else ""
+    codes = zip_codes_in_address(address)
+    if len(codes) == 1:
+        return codes[0]
+    return ""
 
 
 def _tokens(value: str) -> list[str]:

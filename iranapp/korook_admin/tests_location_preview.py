@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
 
-from geocode.location_match import choose_location_candidate
+from geocode.location_match import choose_location_candidate, extract_zip
 from listings.models import Listing
 
 
@@ -158,6 +158,32 @@ class LocationPreviewTests(TestCase):
         )
         self.assertFalse(candidate.acceptable)
         self.assertIn("downtown", candidate.warning)
+
+    def test_trailing_zip_is_checked_and_preview_does_not_save(self):
+        self.assertEqual(extract_zip("10000 Main St, 92037"), "92037")
+        self.assertEqual(extract_zip("92037"), "")
+        listing = Listing.objects.create(
+            user=self.staff,
+            title="Zip Draft",
+            business_name="Zip Draft",
+            address="10000 Main St, 92037",
+            city="La Jolla",
+            state="CA",
+            contact_info="zip@example.com",
+            category="Retail",
+            status=Listing.Status.DRAFT,
+        )
+        result = la_jolla_result()
+        result["address"] = {**result["address"], "house_number": "10000", "postcode": "92101"}
+        with patch("geocode.location_preview.search_nominatim", return_value=[result]) as search:
+            preview = self.client.post(f"/api/admin/businesses/{listing.id}/location-preview/")
+        listing.refresh_from_db()
+        self.assertEqual(search.call_args.args[0]["postalcode"], "92037")
+        self.assertEqual(search.call_args.args[0]["street"], "10000 Main St")
+        self.assertFalse(preview.json()["acceptable"])
+        self.assertIn("ZIP", preview.json()["warning"])
+        self.assertIsNone(listing.latitude)
+        self.assertEqual(listing.address, "10000 Main St, 92037")
 
     def test_la_jolla_suburb_matches_without_saving(self):
         listing = Listing.objects.create(

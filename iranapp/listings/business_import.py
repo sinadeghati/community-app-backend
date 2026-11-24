@@ -16,6 +16,7 @@ from django.contrib.auth.models import User
 from django.core.validators import EmailValidator, ValidationError
 from django.db import DatabaseError, transaction
 
+from geocode.location_match import zip_codes_in_address
 from listings.categories import BUSINESS_CATEGORIES
 from listings.models import Listing
 from listings.unclaimed import UNCLAIMED_LISTING_USERNAME, get_unclaimed_listing_user
@@ -46,6 +47,15 @@ _CANONICAL_FIELDS = {
     column.replace("_", " "): column
     for column in REQUIRED_COLUMNS + OPTIONAL_COLUMNS
 }
+_CANONICAL_FIELDS.update(
+    {
+        "zip": "zip_code",
+        "zip code": "zip_code",
+        "postal code": "zip_code",
+        "postalcode": "zip_code",
+    }
+)
+_ZIP_VALUE = re.compile(r"\d{5}(?:-\d{4})?")
 ADMIN_CSV_MAX_BYTES = 2_000_000
 ADMIN_CSV_MAX_ROWS = 10_000
 PLACEHOLDER_EMAIL = "unclaimed-listings@korook.internal"
@@ -108,6 +118,8 @@ class PreparedListing:
     longitude: float | None
     map_ready: bool
     source_category: str
+    # Street address before a ZIP from the ZIP column was appended.
+    legacy_address: str | None = None
 
 
 @dataclass(frozen=True)
@@ -145,6 +157,7 @@ class _MatchKeys:
     phone: str | None
     address: str | None
     coordinates: str | None
+    legacy_address: str | None = None
 
 
 class _KeyIndex:
@@ -168,6 +181,11 @@ class _KeyIndex:
                 "duplicate name, address, city, and state "
                 f"({self.addresses[keys.address]})"
             )
+        if keys.legacy_address and keys.legacy_address in self.addresses:
+            return (
+                "duplicate name, address, city, and state "
+                f"({self.addresses[keys.legacy_address]})"
+            )
         if keys.coordinates and keys.coordinates in self.coordinates:
             return (
                 "duplicate name, city, and coordinates "
@@ -182,6 +200,8 @@ class _KeyIndex:
             return self.phone_listing_ids[keys.phone]
         if keys.address and keys.address in self.address_listing_ids:
             return self.address_listing_ids[keys.address]
+        if keys.legacy_address and keys.legacy_address in self.address_listing_ids:
+            return self.address_listing_ids[keys.legacy_address]
         if keys.coordinates and keys.coordinates in self.coordinate_listing_ids:
             return self.coordinate_listing_ids[keys.coordinates]
         return None
@@ -193,6 +213,8 @@ class _KeyIndex:
             self.phones[keys.phone] = label
         if keys.address and keys.address not in self.addresses:
             self.addresses[keys.address] = label
+        if keys.legacy_address and keys.legacy_address not in self.addresses:
+            self.addresses[keys.legacy_address] = label
         if keys.coordinates and keys.coordinates not in self.coordinates:
             self.coordinates[keys.coordinates] = label
         if listing_id is None:
@@ -527,6 +549,31 @@ def _cells(raw: dict[str | None, str | None]) -> dict[str, str]:
     return cells
 
 
+def compose_address_with_zip(address: str, zip_code: str) -> tuple[str, str | None]:
+    """Append a ZIP column to a street address without duplicating or guessing.
+
+    The ZIP is kept as text, so a leading zero is preserved. A five-digit
+    house number is not treated as a ZIP. The original address is returned
+    unchanged when the ZIP is blank, already present, or conflicting.
+    """
+    street = (address or "").strip()
+    zip_code = (zip_code or "").strip()
+    if not zip_code:
+        return street, None
+    if _ZIP_VALUE.fullmatch(zip_code) is None:
+        return street, "ZIP code must be five digits"
+    present = zip_codes_in_address(street)
+    if len(present) > 1:
+        return street, "address has conflicting ZIP codes"
+    if len(present) == 1 and present[0] != zip_code[:5]:
+        return street, "ZIP code conflicts with the ZIP already in the address"
+    if len(present) == 1:
+        return street, None
+    if not street:
+        return "", None
+    return f"{street}, {zip_code}", None
+
+
 def _prepare_row(
     row_number: int, cells: dict[str, str]
 ) -> tuple[PreparedListing | None, list[str]]:
@@ -534,7 +581,14 @@ def _prepare_row(
         column: cells.get(column, "").strip()
         for column in REQUIRED_COLUMNS + OPTIONAL_COLUMNS
     }
+    original_address = values["address"]
+    composed_address, zip_issue = compose_address_with_zip(
+        original_address, cells.get("zip_code", "")
+    )
+    values["address"] = composed_address
     reasons: list[str] = []
+    if zip_issue:
+        reasons.append(zip_issue)
     missing = [name for name in REQUIRED_COLUMNS if not values[name]]
     if missing:
         reasons.append("missing required field: " + ", ".join(missing))
@@ -580,6 +634,9 @@ def _prepare_row(
             longitude=None if longitude is None else float(longitude),
             map_ready=latitude is not None and longitude is not None,
             source_category=source_category,
+            legacy_address=(
+                original_address if composed_address != original_address else None
+            ),
         ),
         [],
     )
@@ -666,6 +723,14 @@ def _index_existing_listings(index: _KeyIndex) -> None:
 
 
 def _keys_for_prepared(record: PreparedListing) -> _MatchKeys:
+    legacy_address = None
+    if record.legacy_address:
+        legacy_address = address_key(
+            record.business_name,
+            record.legacy_address,
+            record.city,
+            record.state,
+        )
     return _MatchKeys(
         source_id=record.source_id,
         phone=_blank_to_none(phone_digits(record.phone)),
@@ -675,6 +740,7 @@ def _keys_for_prepared(record: PreparedListing) -> _MatchKeys:
         coordinates=coordinate_key(
             record.business_name, record.city, record.latitude, record.longitude
         ),
+        legacy_address=legacy_address,
     )
 
 
@@ -739,3 +805,120 @@ def round_coord(value) -> str | None:
         return None
     quantized = number.quantize(_FOUR_PLACES, rounding=ROUND_HALF_UP)
     return format(quantized, "f")
+
+
+@dataclass(frozen=True)
+class ZipRecoveryRow:
+    listing_id: int | None
+    business_name: str
+    original_address: str
+    proposed_address: str
+    action: str
+    reason: str
+
+
+def build_zip_recovery_plan(
+    csv_text: str, source_ids: list[str]
+) -> tuple[ZipRecoveryRow, ...]:
+    """Report ZIP address updates for imported listings. This does not write."""
+    rows = parse_business_csv_content((csv_text or "").encode("utf-8"))
+    grouped: dict[tuple[str, str, str, str], list[str]] = {}
+    for _row_number, cells in rows:
+        key = (
+            cells.get("business_name", "").strip().casefold(),
+            cells.get("address", "").strip().casefold(),
+            cells.get("city", "").strip().casefold(),
+            cells.get("state", "").strip().casefold(),
+        )
+        grouped.setdefault(key, []).append(cells.get("zip_code", "").strip())
+
+    plan: list[ZipRecoveryRow] = []
+    for source_id in source_ids:
+        listing = Listing.objects.filter(import_source_id=source_id).first()
+        if listing is None:
+            plan.append(
+                ZipRecoveryRow(None, "", "", "", "skip", "listing was not found")
+            )
+            continue
+        key = (
+            (listing.business_name or "").strip().casefold(),
+            (listing.address or "").strip().casefold(),
+            (listing.city or "").strip().casefold(),
+            (listing.state or "").strip().casefold(),
+        )
+        matches = grouped.get(key, [])
+        if not matches:
+            plan.append(
+                ZipRecoveryRow(
+                    listing.id,
+                    listing.business_name,
+                    listing.address,
+                    listing.address,
+                    "skip",
+                    "stored address no longer matches the imported CSV row",
+                )
+            )
+            continue
+        if len(matches) > 1:
+            plan.append(
+                ZipRecoveryRow(
+                    listing.id,
+                    listing.business_name,
+                    listing.address,
+                    listing.address,
+                    "skip",
+                    "more than one CSV row has this name and address",
+                )
+            )
+            continue
+        proposed, issue = compose_address_with_zip(listing.address, matches[0])
+        if issue:
+            plan.append(
+                ZipRecoveryRow(
+                    listing.id,
+                    listing.business_name,
+                    listing.address,
+                    listing.address,
+                    "skip",
+                    issue,
+                )
+            )
+            continue
+        if proposed == (listing.address or "").strip():
+            reason = (
+                "ZIP code is blank"
+                if not matches[0]
+                else "ZIP is already in the address"
+            )
+            plan.append(
+                ZipRecoveryRow(
+                    listing.id,
+                    listing.business_name,
+                    listing.address,
+                    listing.address,
+                    "skip",
+                    reason,
+                )
+            )
+            continue
+        plan.append(
+            ZipRecoveryRow(
+                listing.id,
+                listing.business_name,
+                listing.address,
+                proposed,
+                "append",
+                "append ZIP",
+            )
+        )
+    return tuple(plan)
+
+
+def build_batch_zip_recovery_plan(batch) -> tuple[ZipRecoveryRow, ...]:
+    """Read-only ZIP plan for one saved import batch. This does not write."""
+    source_ids = [
+        str(row.get("source_id") or "")
+        for row in (batch.created_rows or [])
+        if row.get("source_id")
+    ]
+    return build_zip_recovery_plan(batch.source_csv or "", source_ids)

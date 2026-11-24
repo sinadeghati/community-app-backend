@@ -11,7 +11,12 @@ from django.core.management.base import CommandError
 from django.db import IntegrityError
 from django.test import TestCase
 
-from listings.business_import import PLACEHOLDER_EMAIL
+from geocode.location_match import extract_zip
+from listings.business_import import (
+    PLACEHOLDER_EMAIL,
+    build_zip_recovery_plan,
+    image_targets_for_csv,
+)
 from django.core.files.base import ContentFile
 
 from listings.models import Listing, ListingImage
@@ -1159,6 +1164,180 @@ class BusinessImportTests(TestCase):
         self.assertFalse(
             Listing.objects.filter(business_name="First Rollback").exists()
         )
+
+    def test_zip_code_column_is_appended_as_text(self):
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="Leading Zero Market",
+                    address="100 Market St",
+                    city="Boston",
+                    state="MA",
+                    **{"ZIP Code": "02134"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        output = self.run_import(path, apply=True)
+        self.assertIn("created: 1", output)
+        created = Listing.objects.get(business_name="Leading Zero Market")
+        self.assertEqual(created.address, "100 Market St, 02134")
+        self.assertIsNone(created.latitude)
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertTrue(created.import_source_id.startswith("csv-"))
+        self.assertEqual(extract_zip(created.address), "02134")
+
+        repeated = self.run_import(path, apply=True)
+        self.assertIn("duplicate: 1", repeated)
+        self.assertEqual(Listing.objects.filter(business_name="Leading Zero Market").count(), 1)
+        created.refresh_from_db()
+        self.assertEqual(created.address, "100 Market St, 02134")
+
+    def test_existing_address_without_zip_remains_a_duplicate(self):
+        listing = self.existing(
+            business_name="Taba Rug Gallery",
+            title="Taba Rug Gallery",
+            address="7848 Girard Ave",
+            city="La Jolla",
+            state="CA",
+            status=Listing.Status.DRAFT,
+            latitude=32.8458,
+            longitude=-117.2743,
+            import_source_id="csv-existing-gallery",
+        )
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="Taba Rug Gallery",
+                    address="7848 Girard Ave",
+                    city="La Jolla",
+                    state="CA",
+                    **{"ZIP Code": "92037"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        output = self.run_import(path, apply=True)
+        self.assertIn("duplicate: 1", output)
+        self.assertEqual(Listing.objects.filter(business_name="Taba Rug Gallery").count(), 1)
+        listing.refresh_from_db()
+        self.assertEqual(listing.address, "7848 Girard Ave")
+        self.assertEqual(listing.latitude, 32.8458)
+        self.assertEqual(listing.longitude, -117.2743)
+        self.assertEqual(listing.status, Listing.Status.DRAFT)
+        self.assertEqual(listing.import_source_id, "csv-existing-gallery")
+        targets = image_targets_for_csv(Path(path).read_text(encoding="utf-8"))
+        self.assertIn(listing.id, targets.listings)
+
+    def test_conflicting_or_existing_zip_is_not_appended(self):
+        conflict = self.write_csv(
+            [
+                self.row(
+                    business_name="Conflict Shop",
+                    address="10 Main St, 92101",
+                    **{"ZIP Code": "92037"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        rejected = self.run_import(conflict, apply=True)
+        self.assertIn("ZIP code conflicts", rejected)
+        self.assertFalse(Listing.objects.filter(business_name="Conflict Shop").exists())
+
+        ambiguous = self.write_csv(
+            [
+                self.row(
+                    business_name="Ambiguous Shop",
+                    address="10 Main St, 92037, 92101",
+                    **{"ZIP Code": "92037"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        self.assertIn("conflicting ZIP codes", self.run_import(ambiguous, apply=True))
+        self.assertFalse(Listing.objects.filter(business_name="Ambiguous Shop").exists())
+
+        present = self.write_csv(
+            [
+                self.row(
+                    business_name="Same Zip Shop",
+                    address="10 Main St, 92037",
+                    **{"ZIP Code": "92037"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        self.assertIn("created: 1", self.run_import(present, apply=True))
+        saved = Listing.objects.get(business_name="Same Zip Shop")
+        self.assertEqual(saved.address, "10 Main St, 92037")
+
+        house = self.write_csv(
+            [
+                self.row(
+                    business_name="Five Digit House",
+                    address="10000 Main St",
+                    **{"ZIP Code": "92037"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        self.assertIn("created: 1", self.run_import(house, apply=True))
+        house_listing = Listing.objects.get(business_name="Five Digit House")
+        self.assertEqual(house_listing.address, "10000 Main St, 92037")
+        self.assertEqual(extract_zip(house_listing.address), "92037")
+
+        blank = self.write_csv(
+            [self.row(business_name="No Zip Shop", address="12 Plain St", **{"ZIP Code": ""})],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        self.assertIn("created: 1", self.run_import(blank, apply=True))
+        self.assertEqual(
+            Listing.objects.get(business_name="No Zip Shop").address,
+            "12 Plain St",
+        )
+
+    def test_zip_recovery_plan_does_not_write(self):
+        listing = self.existing(
+            business_name="Recovered Gallery",
+            title="Recovered Gallery",
+            address="7848 Girard Ave",
+            city="La Jolla",
+            state="CA",
+            status=Listing.Status.DRAFT,
+            latitude=32.8,
+            longitude=-117.2,
+            import_source_id="csv-recover",
+        )
+        skipped = self.existing(
+            business_name="Blank Zip Gallery",
+            title="Blank Zip Gallery",
+            address="1 Blank St",
+            city="La Jolla",
+            state="CA",
+            status=Listing.Status.PUBLISHED,
+            import_source_id="csv-blank",
+        )
+        csv_text = (
+            "Business Name,Category,Address,City,State,ZIP Code\n"
+            "Recovered Gallery,Retail,7848 Girard Ave,La Jolla,CA,92037\n"
+            "Blank Zip Gallery,Retail,1 Blank St,La Jolla,CA,\n"
+        )
+        before = (listing.address, listing.latitude, listing.status, listing.import_source_id)
+        plan = build_zip_recovery_plan(csv_text, ["csv-recover", "csv-blank", "csv-missing"])
+        listing.refresh_from_db()
+        skipped.refresh_from_db()
+        self.assertEqual(
+            (listing.address, listing.latitude, listing.status, listing.import_source_id),
+            before,
+        )
+        self.assertEqual(skipped.status, Listing.Status.PUBLISHED)
+        self.assertEqual(plan[0].action, "append")
+        self.assertEqual(plan[0].listing_id, listing.id)
+        self.assertEqual(plan[0].original_address, "7848 Girard Ave")
+        self.assertEqual(plan[0].proposed_address, "7848 Girard Ave, 92037")
+        self.assertEqual(plan[1].action, "skip")
+        self.assertEqual(plan[1].reason, "ZIP code is blank")
+        self.assertEqual(plan[2].reason, "listing was not found")
 
     def snapshot(self, listing):
         return {
