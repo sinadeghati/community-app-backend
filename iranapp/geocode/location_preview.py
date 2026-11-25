@@ -1,7 +1,13 @@
 """Staff preview of a precise location. Preview does not save the business."""
 
 from geocode.location_match import choose_location_candidate, extract_zip
-from geocode.nominatim import search_nominatim
+from geocode.providers import get_geocode_provider
+
+
+def search_nominatim(params, *, client_ip: str = ""):
+    """Call the configured provider. Tests patch this function."""
+
+    return get_geocode_provider().search(params, client_ip=client_ip)
 
 
 def preview_address(
@@ -27,6 +33,7 @@ def preview_address(
     zip_code = extract_zip(address)
     if zip_code:
         params["postalcode"] = zip_code
+    provider = get_geocode_provider()
     results = search_nominatim(params, client_ip=client_ip)
     candidate = choose_location_candidate(address, city, state, results)
     return {
@@ -36,5 +43,5 @@ def preview_address(
         "longitude": candidate.longitude,
         "acceptable": candidate.acceptable,
         "warning": candidate.warning,
-        "provider": "Nominatim",
+        "provider": provider.name,
     }

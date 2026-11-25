@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch, apiUpload, type Paginated } from "../../api";
 import { DataTable, StatusBanner } from "../adminShared";
+import LocationPreviewSection from "./LocationPreviewSection";
 
 type ImportIssue = {
   row_number: number;
@@ -197,6 +198,8 @@ export default function BusinessImportPage() {
           </p>
         </section>
       ) : null}
+
+      {report?.applied_at ? <LocationPreviewSection batchId={report.id} /> : null}
 
       {report ? (
         <ImageZipSection batchId={report.id} />

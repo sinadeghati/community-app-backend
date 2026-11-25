@@ -29,6 +29,13 @@ from .image_zip_views import (
     AdminBusinessImageZipApplyView,
     AdminBusinessImageZipView,
 )
+from .location_bulk_views import (
+    AdminBusinessImportLocationApprovalView,
+    AdminBusinessImportLocationCancelView,
+    AdminBusinessImportLocationCandidatesView,
+    AdminBusinessImportLocationFinishView,
+    AdminBusinessImportLocationPreviewView,
+)
 from .location_views import (
     AdminBusinessLocationApprovalView,
     AdminBusinessLocationPreviewView,
@@ -101,6 +108,31 @@ urlpatterns = [
         "business-imports/<int:batch_id>/images/<int:image_import_id>/apply/",
         AdminBusinessImageZipApplyView.as_view(),
         name="admin-business-import-images-apply",
+    ),
+    path(
+        "business-imports/<int:batch_id>/location-candidates/",
+        AdminBusinessImportLocationCandidatesView.as_view(),
+        name="admin-business-import-location-candidates",
+    ),
+    path(
+        "business-imports/<int:batch_id>/location-previews/",
+        AdminBusinessImportLocationPreviewView.as_view(),
+        name="admin-business-import-location-previews",
+    ),
+    path(
+        "business-imports/<int:batch_id>/location-previews/cancel/",
+        AdminBusinessImportLocationCancelView.as_view(),
+        name="admin-business-import-location-previews-cancel",
+    ),
+    path(
+        "business-imports/<int:batch_id>/location-previews/finish/",
+        AdminBusinessImportLocationFinishView.as_view(),
+        name="admin-business-import-location-previews-finish",
+    ),
+    path(
+        "business-imports/<int:batch_id>/location-approvals/",
+        AdminBusinessImportLocationApprovalView.as_view(),
+        name="admin-business-import-location-approvals",
     ),
     path(
         "business-imports/<int:batch_id>/",
