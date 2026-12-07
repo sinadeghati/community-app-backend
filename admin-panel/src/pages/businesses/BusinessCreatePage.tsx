@@ -8,7 +8,6 @@ import BusinessCreateMediaSection, {
 } from "./BusinessCreateMediaSection";
 import BusinessFormFields from "./BusinessFormFields";
 import { uploadPendingBusinessMedia } from "./businessMediaUpload";
-import { geocodeBusinessAddress } from "./geocodeBusinessAddress";
 import type { ParsedAddressSelection } from "./nominatimAddress";
 import {
   emptyBusinessForm,
@@ -28,8 +27,6 @@ export default function BusinessCreatePage() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
-  const [geocoding, setGeocoding] = useState(false);
-  const [geocodeError, setGeocodeError] = useState("");
 
   const updateField = (key: keyof BusinessFormValues, value: string | boolean) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -94,7 +91,6 @@ export default function BusinessCreatePage() {
       latitude: selection.latitude,
       longitude: selection.longitude,
     }));
-    setGeocodeError("");
     setFieldErrors((current) => {
       const next = { ...current };
       delete next.address;
@@ -104,32 +100,6 @@ export default function BusinessCreatePage() {
       delete next.longitude;
       return next;
     });
-  };
-
-  const handleGeocode = async () => {
-    const requiredMessage = validateBusinessFormRequired(form);
-    if (requiredMessage) {
-      setGeocodeError(requiredMessage);
-      return;
-    }
-    setGeocoding(true);
-    setGeocodeError("");
-    try {
-      const result = await geocodeBusinessAddress({
-        address: form.address,
-        city: form.city,
-        state: form.state,
-      });
-      setForm((current) => ({
-        ...current,
-        latitude: String(result.latitude),
-        longitude: String(result.longitude),
-      }));
-    } catch (e) {
-      setGeocodeError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setGeocoding(false);
-    }
   };
 
   return (
@@ -151,9 +121,6 @@ export default function BusinessCreatePage() {
             errors={fieldErrors}
             onChange={updateField}
             includeOwner
-            onGeocodeAddress={handleGeocode}
-            geocoding={geocoding}
-            geocodeError={geocodeError}
             onAddressAutofill={handleAddressAutofill}
           />
         </section>

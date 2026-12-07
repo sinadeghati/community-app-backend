@@ -17,8 +17,45 @@ def _client_ip(request) -> str:
     return request.META.get("REMOTE_ADDR", "")
 
 
+def _complete_address(value: str) -> bool:
+    query = value.strip()
+    return len(query) >= 8 and any(ch.isdigit() for ch in query) and any(ch.isalpha() for ch in query)
+
+
+def _limit_value(raw: dict) -> int | None:
+    text = str(raw.get("limit") or "").strip()
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def explicit_nominatim_lookup(raw: dict) -> bool:
+    """Allow a finished address lookup. Refuse typeahead and map-biased search."""
+    if str(raw.get("viewbox") or "").strip() or str(raw.get("bounded") or "").strip():
+        return False
+    limit = _limit_value(raw)
+    query = str(raw.get("q") or "").strip()
+    city = str(raw.get("city") or "").strip()
+    state = str(raw.get("state") or "").strip()
+    street = str(raw.get("street") or "").strip()
+    if query:
+        if street or not _complete_address(query):
+            return False
+        return limit is not None and 1 <= limit <= 8
+    if city and state and (limit is None or limit == 1):
+        return True
+    return False
+
+
 class GeocodeSuggestView(APIView):
-    """Read-only address suggestion proxy for mobile clients."""
+    """Read-only address lookup for installed clients.
+
+    Keystroke autocomplete and map-biased searches return an empty list and
+    do not call Nominatim. A complete address lookup still returns a JSON list.
+    """
 
     permission_classes = [AllowAny]
 
@@ -39,6 +76,8 @@ class GeocodeSuggestView(APIView):
             for key, value in request.query_params.items()
             if value is not None
         }
+        if not explicit_nominatim_lookup(raw_params):
+            return Response([], status=status.HTTP_200_OK)
 
         try:
             results = search_nominatim(raw_params, client_ip=_client_ip(request))

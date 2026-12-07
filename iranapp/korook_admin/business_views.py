@@ -11,6 +11,7 @@ from geocode.nominatim import (
     forward_geocode_address_line,
 )
 from korook_admin.audit import log_admin_action
+from listings.coordinates import PUBLISH_COORDINATES_REQUIRED, coordinates_are_valid
 from listings.models import Listing, ListingImage
 from listings.unclaimed import get_unclaimed_listing_user
 
@@ -77,73 +78,6 @@ def filter_business_queryset(qs, params):
     return qs
 
 
-BULK_STATUS_ACTIONS = {
-    "publish": Listing.Status.PUBLISHED,
-    "draft": Listing.Status.DRAFT,
-    "hide": Listing.Status.HIDDEN,
-}
-BULK_STATUS_CHUNK = 500
-MAX_EXPLICIT_BUSINESS_IDS = 500
-
-
-def _parse_explicit_ids(raw):
-    if not isinstance(raw, list) or not raw:
-        return None, "ids must be a non-empty list."
-    if len(raw) > MAX_EXPLICIT_BUSINESS_IDS:
-        return None, (
-            f"Select at most {MAX_EXPLICIT_BUSINESS_IDS} businesses, "
-            "or apply the action to all matching filters."
-        )
-    parsed = []
-    seen = set()
-    for item in raw:
-        if isinstance(item, bool):
-            return None, "ids must be positive integers."
-        if isinstance(item, int):
-            value = item
-        elif isinstance(item, str) and item.isdigit():
-            value = int(item)
-        else:
-            return None, "ids must be positive integers."
-        if value <= 0 or value in seen:
-            return None, "ids must be unique positive integers."
-        seen.add(value)
-        parsed.append(value)
-    return parsed, None
-
-
-def _invalid_status_filter(params):
-    status_val = (params.get("status") or "").strip()
-    if status_val and status_val not in Listing.Status.values:
-        return f"Unknown status filter: {status_val}."
-    premium_status = (params.get("premium_status") or "").strip()
-    if premium_status and premium_status not in Listing.PremiumStatus.values:
-        return f"Unknown premium_status filter: {premium_status}."
-    return None
-
-
-def apply_bulk_status(*, queryset, target_status):
-    """Update status only, in id chunks, without loading full listing rows."""
-    skipped = queryset.filter(status=target_status).count()
-    pending = queryset.exclude(status=target_status)
-    updated = 0
-    last_id = 0
-    while True:
-        chunk = list(
-            pending.filter(pk__gt=last_id)
-            .order_by("pk")
-            .values_list("pk", flat=True)[:BULK_STATUS_CHUNK]
-        )
-        if not chunk:
-            break
-        updated += Listing.objects.filter(pk__in=chunk).update(
-            status=target_status,
-            updated_at=timezone.now(),
-        )
-        last_id = chunk[-1]
-    return updated, skipped
-
-
 class AdminBusinessListCreateView(AdminAPIMixin, APIView):
     def get(self, request):
         qs = _filter_businesses(_business_list_queryset(), request)
@@ -174,6 +108,15 @@ class AdminBusinessListCreateView(AdminAPIMixin, APIView):
         coord_error = resolve_coordinates_for_admin(data, request)
         if coord_error:
             return coord_error
+        requested_status = str(data.get("status") or "").strip()
+        has_coordinates = coordinates_are_valid(data.get("latitude"), data.get("longitude"))
+        if requested_status == Listing.Status.PUBLISHED and not has_coordinates:
+            return Response(
+                {"detail": PUBLISH_COORDINATES_REQUIRED},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not requested_status and not has_coordinates:
+            data["status"] = Listing.Status.DRAFT
 
         listing_user = owner_user or get_unclaimed_listing_user()
         serializer = ListingAdminSerializer(data=data, context={"request": request})
@@ -206,6 +149,16 @@ class AdminBusinessDetailView(AdminAPIMixin, APIView):
         if not listing:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
         before = ListingAdminSerializer(listing, context={"request": request}).data
+        next_status = request.data.get("status", listing.status)
+        next_latitude = request.data.get("latitude", listing.latitude)
+        next_longitude = request.data.get("longitude", listing.longitude)
+        if next_status == Listing.Status.PUBLISHED and not coordinates_are_valid(
+            next_latitude, next_longitude
+        ):
+            return Response(
+                {"detail": PUBLISH_COORDINATES_REQUIRED},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         serializer = ListingAdminSerializer(
             listing, data=request.data, partial=True, context={"request": request}
         )
@@ -282,6 +235,11 @@ class AdminBusinessActionView(AdminAPIMixin, APIView):
         if not listing:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
         if action == "publish":
+            if not coordinates_are_valid(listing.latitude, listing.longitude):
+                return Response(
+                    {"detail": PUBLISH_COORDINATES_REQUIRED},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             listing.status = Listing.Status.PUBLISHED
             listing.save(update_fields=["status", "updated_at"])
         elif action == "hide":
@@ -316,80 +274,6 @@ class AdminBusinessActionView(AdminAPIMixin, APIView):
             summary=f"Business action {action} on {listing.title}",
         )
         return Response(ListingAdminSerializer(listing, context={"request": request}).data)
-
-
-class AdminBusinessBulkStatusView(AdminAPIMixin, APIView):
-    """Change status for the current page selection or a filtered result set."""
-
-    def post(self, request):
-        action = request.data.get("action")
-        target_status = BULK_STATUS_ACTIONS.get(action)
-        if target_status is None:
-            return Response(
-                {"detail": "action must be publish, draft, or hide."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        selection = request.data.get("selection")
-        failed = []
-        if selection == "ids":
-            parsed_ids, error = _parse_explicit_ids(request.data.get("ids"))
-            if error:
-                return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
-            found_ids = set(
-                Listing.objects.filter(pk__in=parsed_ids).values_list("pk", flat=True)
-            )
-            failed = [
-                {"id": business_id, "reason": "not_found"}
-                for business_id in parsed_ids
-                if business_id not in found_ids
-            ]
-            queryset = Listing.objects.filter(pk__in=found_ids)
-        elif selection == "filters":
-            filters = request.data.get("filters") or {}
-            if not isinstance(filters, dict):
-                return Response(
-                    {"detail": "filters must be an object."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            filter_error = _invalid_status_filter(filters)
-            if filter_error:
-                return Response(
-                    {"detail": filter_error},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            queryset = filter_business_queryset(Listing.objects.all(), filters)
-        else:
-            return Response(
-                {"detail": "selection must be ids or filters."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        matched = queryset.count()
-        updated, skipped = apply_bulk_status(
-            queryset=queryset,
-            target_status=target_status,
-        )
-        log_admin_action(
-            actor=request.user,
-            action_type=f"business.bulk_{action}",
-            object_type="listing",
-            object_id=0,
-            summary=(
-                f"Bulk {action} matched {matched}, "
-                f"updated {updated}, skipped {skipped}, failed {len(failed)}"
-            ),
-        )
-        return Response(
-            {
-                "action": action,
-                "target_status": target_status,
-                "matched": matched,
-                "updated": updated,
-                "skipped": skipped,
-                "failed": failed,
-            }
-        )
 
 
 class AdminBusinessGeocodeView(AdminAPIMixin, APIView):

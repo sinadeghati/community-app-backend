@@ -109,6 +109,33 @@ def _cache_key(params: dict[str, str]) -> str:
     return f"geocode:nominatim:{digest}"
 
 
+def _read_result_cache(cache_key: str):
+    from geocode.models import GeocodeResultCache
+
+    row = GeocodeResultCache.objects.filter(cache_key=cache_key).first()
+    if row is None:
+        return None
+    if row.expires_at <= timezone.now():
+        row.delete()
+        return None
+    return row.payload
+
+
+def _write_result_cache(cache_key: str, payload: list) -> None:
+    from geocode.models import GeocodeResultCache
+
+    seconds = get_cache_seconds()
+    if seconds <= 0:
+        return
+    GeocodeResultCache.objects.update_or_create(
+        cache_key=cache_key,
+        defaults={
+            "payload": payload,
+            "expires_at": timezone.now() + timedelta(seconds=seconds),
+        },
+    )
+
+
 def _client_rate_limit_key(client_ip: str) -> str:
     return f"geocode:rl:client:{client_ip}"
 
@@ -184,7 +211,7 @@ def search_nominatim(
     enforce_client_rate_limit(client_ip)
 
     cache_key = _cache_key(params)
-    cached = cache.get(cache_key)
+    cached = _read_result_cache(cache_key)
     if cached is not None:
         return cached
 
@@ -201,6 +228,9 @@ def search_nominatim(
 
     held_slot = _wait_for_upstream_slot()
     try:
+        cached = _read_result_cache(cache_key)
+        if cached is not None:
+            return cached
         return _fetch_nominatim(request, cache_key)
     finally:
         if held_slot:
@@ -255,7 +285,7 @@ def _fetch_nominatim(request, cache_key: str) -> list[dict]:
     if not isinstance(payload, list):
         raise GeocodeUpstreamError("Geocoding service returned an invalid response.")
 
-    cache.set(cache_key, payload, get_cache_seconds())
+    _write_result_cache(cache_key, payload)
     return payload
 
 

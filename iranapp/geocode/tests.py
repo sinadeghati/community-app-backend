@@ -4,6 +4,11 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from datetime import timedelta
+
+from django.utils import timezone
+
+from geocode.models import GeocodeResultCache
 from geocode.nominatim import GeocodeRateLimitError, GeocodeUpstreamError
 
 
@@ -53,7 +58,7 @@ class GeocodeSuggestViewTests(TestCase):
                 "q": "4440 Twain Ave, San Diego, CA",
                 "format": "json",
                 "addressdetails": "1",
-                "limit": "12",
+                "limit": "1",
                 "countrycodes": "us",
             },
         )
@@ -62,6 +67,27 @@ class GeocodeSuggestViewTests(TestCase):
         self.assertEqual(len(body), 1)
         self.assertEqual(body[0]["address"]["house_number"], "4440")
         mock_search.assert_called_once()
+
+    @patch("geocode.views.search_nominatim", return_value=SAMPLE_RESULT)
+    def test_autocomplete_does_not_call_nominatim(self, mock_search):
+        keyed = self.client.get(
+            "/api/geocode/suggest/",
+            {
+                "q": "4440 Tw",
+                "limit": "12",
+                "viewbox": "-117.3,32.9,-117.0,32.6",
+                "bounded": "1",
+            },
+        )
+        places = self.client.get(
+            "/api/geocode/suggest/",
+            {"q": "La Jolla", "limit": "8"},
+        )
+        self.assertEqual(keyed.status_code, 200)
+        self.assertEqual(keyed.json(), [])
+        self.assertEqual(places.status_code, 200)
+        self.assertEqual(places.json(), [])
+        mock_search.assert_not_called()
 
     @patch("geocode.views.search_nominatim", return_value=SAMPLE_RESULT)
     def test_structured_street_query_supported(self, mock_search):
@@ -85,7 +111,10 @@ class GeocodeSuggestViewTests(TestCase):
         ),
     )
     def test_rate_limit_returns_429(self, _mock_search):
-        response = self.client.get("/api/geocode/suggest/", {"q": "4440 Twain Ave"})
+        response = self.client.get(
+            "/api/geocode/suggest/",
+            {"q": "4440 Twain Ave", "limit": "1"},
+        )
         self.assertEqual(response.status_code, 429)
 
     @patch(
@@ -96,7 +125,10 @@ class GeocodeSuggestViewTests(TestCase):
         ),
     )
     def test_upstream_429_returns_429(self, _mock_search):
-        response = self.client.get("/api/geocode/suggest/", {"q": "4440 Twain Ave"})
+        response = self.client.get(
+            "/api/geocode/suggest/",
+            {"q": "4440 Twain Ave", "limit": "1"},
+        )
         self.assertEqual(response.status_code, 429)
 
     @patch(
@@ -107,7 +139,10 @@ class GeocodeSuggestViewTests(TestCase):
         ),
     )
     def test_upstream_error_returns_502(self, _mock_search):
-        response = self.client.get("/api/geocode/suggest/", {"q": "4440 Twain Ave"})
+        response = self.client.get(
+            "/api/geocode/suggest/",
+            {"q": "4440 Twain Ave", "limit": "1"},
+        )
         self.assertEqual(response.status_code, 502)
 
 
@@ -138,6 +173,38 @@ class NominatimClientTests(TestCase):
         with self.assertRaises(GeocodeUpstreamError):
             search_nominatim({"q": "100 Harbor Drive"})
         mock_urlopen.assert_not_called()
+
+    @override_settings(GEOCODE_UPSTREAM_MIN_INTERVAL_SECONDS=0, GEOCODE_CACHE_SECONDS=3600)
+    @patch("geocode.nominatim.urllib.request.urlopen")
+    def test_durable_cache_survives_memory_reset_and_approval(self, mock_urlopen):
+        from geocode.location_preview import preview_address
+
+        mock_response = mock_urlopen.return_value.__enter__.return_value
+        mock_response.getcode.return_value = 200
+        mock_response.read.return_value = b'[{"place_id": 1, "lat": "32.72", "lon": "-117.17"}]'
+
+        preview_address(address="100 Harbor Drive, 92101", city="San Diego", state="CA")
+        cache.clear()
+        preview_address(address="100 Harbor Drive, 92101", city="San Diego", state="CA")
+
+        self.assertEqual(mock_urlopen.call_count, 1)
+        self.assertEqual(GeocodeResultCache.objects.count(), 1)
+
+    @override_settings(GEOCODE_UPSTREAM_MIN_INTERVAL_SECONDS=0, GEOCODE_CACHE_SECONDS=3600)
+    @patch("geocode.nominatim.urllib.request.urlopen")
+    def test_expired_result_cache_is_requested_again(self, mock_urlopen):
+        from geocode.nominatim import search_nominatim
+
+        mock_response = mock_urlopen.return_value.__enter__.return_value
+        mock_response.getcode.return_value = 200
+        mock_response.read.return_value = b'[{"place_id": 1}]'
+
+        search_nominatim({"q": "100 Harbor Drive, San Diego"})
+        GeocodeResultCache.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+        search_nominatim({"q": "100 Harbor Drive, San Diego"})
+
+        self.assertEqual(mock_urlopen.call_count, 2)
+        self.assertEqual(GeocodeResultCache.objects.count(), 1)
 
     def test_normalize_filters_unknown_params(self):
         from geocode.nominatim import normalize_query_params

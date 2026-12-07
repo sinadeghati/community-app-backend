@@ -101,6 +101,21 @@ class MyListingOwnershipTests(TestCase):
         self.listing_a.refresh_from_db()
         self.assertEqual(self.listing_a.description, "Updated description")
 
+    def test_owner_cannot_clear_coordinates_on_published_listing(self):
+        self.listing_a.latitude = 32.84
+        self.listing_a.longitude = -117.27
+        self.listing_a.save(update_fields=["latitude", "longitude"])
+        self._login("user_a")
+        response = self.client.patch(
+            f"/api/my-listing/{self.listing_a.id}/",
+            {"latitude": None, "longitude": None},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.listing_a.refresh_from_db()
+        self.assertEqual(self.listing_a.latitude, 32.84)
+        self.assertEqual(self.listing_a.longitude, -117.27)
+
 
 class ListingCategoriesTests(TestCase):
     def test_categories_endpoint_returns_canonical_list(self):

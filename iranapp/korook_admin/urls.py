@@ -11,7 +11,6 @@ from .business_image_views import (
 )
 from .business_views import (
     AdminBusinessActionView,
-    AdminBusinessBulkStatusView,
     AdminBusinessDetailView,
     AdminBusinessGeocodeView,
     AdminBusinessListCreateView,
@@ -139,11 +138,6 @@ urlpatterns = [
         "business-imports/<int:batch_id>/",
         AdminBusinessImportDetailView.as_view(),
         name="admin-business-import-detail",
-    ),
-    path(
-        "businesses/bulk-status/",
-        AdminBusinessBulkStatusView.as_view(),
-        name="admin-businesses-bulk-status",
     ),
     path("businesses/geocode/", AdminBusinessGeocodeView.as_view(), name="admin-businesses-geocode"),
     path(

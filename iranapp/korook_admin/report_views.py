@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from korook_admin.audit import log_admin_action
+from listings.coordinates import PUBLISH_COORDINATES_REQUIRED, coordinates_are_valid
 from listings.models import Listing, ListingImage
 from listings.review_moderation import moderate_review
 from korook_platform.models import ContentReport, Event, UserPlatformProfile
@@ -63,7 +64,11 @@ class AdminReportActionView(AdminAPIMixin, APIView):
             _delete_report_target(report)
             report.action_taken = ContentReport.ActionTaken.DELETE
         elif action == "restore-content":
-            _restore_report_target(report)
+            if not _restore_report_target(report):
+                return Response(
+                    {"detail": PUBLISH_COORDINATES_REQUIRED},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             report.action_taken = ContentReport.ActionTaken.RESTORE
         elif action == "suspend-user":
             if report.reported_user_id:
@@ -148,13 +153,15 @@ def _delete_report_target(report):
         report.listing_image.delete()
 
 
-def _restore_report_target(report):
+def _restore_report_target(report) -> bool:
     if report.reported_object_type == ContentReport.ObjectType.REVIEW:
         review = _review_target(report)
         if review is not None:
             moderate_review(review, "restore")
-        return
+        return True
     if report.listing_id:
+        if not coordinates_are_valid(report.listing.latitude, report.listing.longitude):
+            return False
         report.listing.status = Listing.Status.PUBLISHED
         report.listing.save(update_fields=["status", "updated_at"])
     elif report.event_id:
@@ -163,3 +170,4 @@ def _restore_report_target(report):
     elif report.listing_image_id:
         report.listing_image.media_status = ListingImage.MediaStatus.ACTIVE
         report.listing_image.save(update_fields=["media_status"])
+    return True

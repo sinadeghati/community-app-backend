@@ -5,8 +5,10 @@ import {
   type ParsedAddressSelection,
 } from "./nominatimAddress";
 
-const DEBOUNCE_MS = 350;
-const MIN_QUERY_LENGTH = 3;
+function isCompleteAddress(value: string): boolean {
+  const query = value.trim();
+  return query.length >= 8 && /\d/.test(query) && /[A-Za-z]/.test(query);
+}
 
 type Props = {
   onSelect: (selection: ParsedAddressSelection) => void;
@@ -25,7 +27,6 @@ export default function AddressAutocomplete({ onSelect, disabled = false }: Prop
     { id: string; label: string; selection: ParsedAddressSelection }[]
   >([]);
 
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -36,11 +37,12 @@ export default function AddressAutocomplete({ onSelect, disabled = false }: Prop
 
   const runSearch = useCallback(async (value: string) => {
     abortRef.current?.abort();
-    if (value.trim().length < MIN_QUERY_LENGTH) {
+    if (!isCompleteAddress(value)) {
       setSuggestions([]);
       setLoading(false);
-      setError("");
-      setOpen(false);
+      setError("Enter a full street address before searching.");
+      setOpen(true);
+      setActiveIndex(-1);
       return;
     }
 
@@ -70,21 +72,6 @@ export default function AddressAutocomplete({ onSelect, disabled = false }: Prop
       }
     }
   }, []);
-
-  useEffect(() => {
-    if (debounceRef.current) {
-      clearTimeout(debounceRef.current);
-    }
-    debounceRef.current = setTimeout(() => {
-      void runSearch(query);
-    }, DEBOUNCE_MS);
-
-    return () => {
-      if (debounceRef.current) {
-        clearTimeout(debounceRef.current);
-      }
-    };
-  }, [query, runSearch]);
 
   useEffect(() => {
     return () => {
@@ -144,11 +131,17 @@ export default function AddressAutocomplete({ onSelect, disabled = false }: Prop
     if (event.key === "Enter" && open && activeIndex >= 0) {
       event.preventDefault();
       pickSuggestion(activeIndex);
+      return;
+    }
+
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void runSearch(query);
     }
   };
 
   const showNoResults =
-    open && !loading && !error && query.trim().length >= MIN_QUERY_LENGTH && suggestions.length === 0;
+    open && !loading && !error && isCompleteAddress(query) && suggestions.length === 0;
 
   const panelVisible =
     open && (loading || Boolean(error) || showNoResults || suggestions.length > 0);
@@ -175,16 +168,25 @@ export default function AddressAutocomplete({ onSelect, disabled = false }: Prop
           autoComplete="off"
           disabled={disabled}
           value={query}
-          placeholder="Start typing a street address…"
+          placeholder="Enter a full street address"
           onChange={(e) => {
             setQuery(e.target.value);
-            setOpen(true);
+            setSuggestions([]);
+            setError("");
+            setOpen(false);
           }}
           onFocus={() => {
             if (suggestions.length > 0 || loading || error) setOpen(true);
           }}
           onKeyDown={handleKeyDown}
         />
+        <button
+          type="button"
+          disabled={disabled || loading || !isCompleteAddress(query)}
+          onClick={() => void runSearch(query)}
+        >
+          {loading ? "Searching…" : "Search address"}
+        </button>
 
         {panelVisible ? (
           <ul
@@ -221,7 +223,8 @@ export default function AddressAutocomplete({ onSelect, disabled = false }: Prop
         ) : null}
       </div>
       <small className="muted address-autocomplete-hint">
-        Select a suggestion to fill street, city, state, ZIP, and coordinates. Fields stay editable.
+        Search runs when you click Search address. Results are from OpenStreetMap.
+        Selecting one fills street, city, state, ZIP, and coordinates. Fields stay editable.
       </small>
     </div>
   );

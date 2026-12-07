@@ -1,5 +1,3 @@
-from unittest.mock import patch
-
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import connection
@@ -382,11 +380,7 @@ class AdminBusinessCrudTests(TestCase):
         )
 
     def test_create_business(self):
-        with patch(
-            "korook_admin.business_admin.forward_geocode_address_line",
-            return_value=None,
-        ):
-            response = self.client.post(
+        response = self.client.post(
             "/api/admin/businesses/",
             {
                 "title": "New Shop",
@@ -404,13 +398,12 @@ class AdminBusinessCrudTests(TestCase):
         body = response.json()
         self.assertEqual(body["title"], "New Shop")
         self.assertEqual(body["owner_id"], self.owner.id)
+        self.assertEqual(body["status"], Listing.Status.DRAFT)
+        self.assertIsNone(body["latitude"])
+        self.assertIsNone(body["longitude"])
 
     def test_create_unclaimed_business(self):
-        with patch(
-            "korook_admin.business_admin.forward_geocode_address_line",
-            return_value=None,
-        ):
-            response = self.client.post(
+        response = self.client.post(
             "/api/admin/businesses/",
             {
                 "title": "Unclaimed Shop",
@@ -502,7 +495,16 @@ class AdminBusinessCrudTests(TestCase):
         self.assertEqual(body["description"], "Updated description")
         self.assertEqual(body["phone"], "555-0100")
 
+    def test_publish_requires_coordinates(self):
+        publish = self.client.post(f"/api/admin/businesses/{self.listing.id}/publish/")
+        self.assertEqual(publish.status_code, 400)
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, Listing.Status.DRAFT)
+
     def test_publish_and_hide_actions(self):
+        self.listing.latitude = 32.84
+        self.listing.longitude = -117.27
+        self.listing.save(update_fields=["latitude", "longitude", "updated_at"])
         publish = self.client.post(f"/api/admin/businesses/{self.listing.id}/publish/")
         self.assertEqual(publish.status_code, 200)
         self.assertEqual(publish.json()["status"], Listing.Status.PUBLISHED)

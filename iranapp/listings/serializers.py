@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from django.utils import timezone
+from .coordinates import PUBLISH_COORDINATES_REQUIRED, coordinates_are_valid
 from .models import Listing, ListingImage
 from .unclaimed import listing_is_unclaimed
 
@@ -61,6 +62,24 @@ class ListingSerializer(serializers.ModelSerializer):
             "posted_days_ago",
             "is_unclaimed",
         ]
+
+    def create(self, validated_data):
+        listing = super().create(validated_data)
+        if listing.status == Listing.Status.PUBLISHED and not coordinates_are_valid(
+            listing.latitude, listing.longitude
+        ):
+            listing.status = Listing.Status.DRAFT
+            listing.save(update_fields=["status", "updated_at"])
+        return listing
+
+    def update(self, instance, validated_data):
+        coordinates_in_patch = "latitude" in validated_data or "longitude" in validated_data
+        if coordinates_in_patch and instance.status == Listing.Status.PUBLISHED:
+            latitude = validated_data.get("latitude", instance.latitude)
+            longitude = validated_data.get("longitude", instance.longitude)
+            if not coordinates_are_valid(latitude, longitude):
+                raise serializers.ValidationError(PUBLISH_COORDINATES_REQUIRED)
+        return super().update(instance, validated_data)
 
     def get_images(self, obj):
         qs = obj.images.filter(media_status=ListingImage.MediaStatus.ACTIVE)

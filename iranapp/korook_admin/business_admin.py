@@ -3,11 +3,6 @@
 from rest_framework import status
 from rest_framework.response import Response
 
-from geocode.nominatim import (
-    GeocodeRateLimitError,
-    GeocodeUpstreamError,
-    forward_geocode_address_line,
-)
 from listings.models import Listing
 
 
@@ -57,30 +52,17 @@ def validate_admin_business_required_fields(data) -> Response | None:
 
 
 def resolve_coordinates_for_admin(data, request) -> Response | None:
+    """Validate coordinates the client sent. Do not look up or store a Nominatim hit."""
+    del request
     latitude = data.get("latitude")
     longitude = data.get("longitude")
-    if latitude not in (None, "") and longitude not in (None, ""):
-        if invalid_zero_coordinates(latitude, longitude):
-            return Response(
-                {"detail": "Latitude and longitude cannot both be 0."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+    if latitude in (None, "") or longitude in (None, ""):
         return None
-
-    try:
-        coords = forward_geocode_address_line(
-            address=(data.get("address") or "").strip(),
-            city=(data.get("city") or "").strip(),
-            state=(data.get("state") or "").strip(),
-            client_ip=_client_ip(request),
+    if invalid_zero_coordinates(latitude, longitude):
+        return Response(
+            {"detail": "Latitude and longitude cannot both be 0."},
+            status=status.HTTP_400_BAD_REQUEST,
         )
-    except GeocodeRateLimitError as exc:
-        return Response({"detail": str(exc)}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-    except GeocodeUpstreamError as exc:
-        return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
-
-    if coords:
-        data["latitude"], data["longitude"] = coords
     return None
 
 
