@@ -7,11 +7,13 @@ function getCookie(name: string): string | null {
 
 export class ApiError extends Error {
   fieldErrors: Record<string, string[]>;
+  status: number;
 
-  constructor(message: string, fieldErrors: Record<string, string[]> = {}) {
+  constructor(message: string, fieldErrors: Record<string, string[]> = {}, status = 0) {
     super(message);
     this.name = "ApiError";
     this.fieldErrors = fieldErrors;
+    this.status = status;
   }
 }
 
@@ -54,7 +56,9 @@ export async function apiFetch<T>(
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw parseErrorBody(err, res.statusText);
+    const error = parseErrorBody(err, res.statusText);
+    error.status = res.status;
+    throw error;
   }
   if (res.status === 204) return undefined as T;
   return res.json();

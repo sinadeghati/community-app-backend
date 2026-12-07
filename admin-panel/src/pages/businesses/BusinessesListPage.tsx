@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, type Paginated } from "../../api";
 import { DataTable, StatusBanner } from "../adminShared";
 import {
@@ -7,6 +7,21 @@ import {
   STATUS_OPTIONS,
   type BusinessListRow,
 } from "./types";
+
+const BULK_ACTIONS = [
+  { value: "publish", label: "Publish", statusLabel: "Published" },
+  { value: "draft", label: "Move to Draft", statusLabel: "Draft" },
+  { value: "hide", label: "Hide", statusLabel: "Hidden" },
+] as const;
+
+type BulkAction = (typeof BULK_ACTIONS)[number]["value"];
+
+type BulkStatusResult = {
+  target_status: string;
+  updated: number;
+  skipped: number;
+  failed: { id: number; reason: string }[];
+};
 
 export default function BusinessesListPage() {
   const navigate = useNavigate();
@@ -22,6 +37,12 @@ export default function BusinessesListPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [allMatching, setAllMatching] = useState(false);
+  const [bulkAction, setBulkAction] = useState<BulkAction | "">("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const state = location.state as { message?: string } | null;
@@ -51,9 +72,97 @@ export default function BusinessesListPage() {
     load();
   }, [load]);
 
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setAllMatching(false);
+  }, [search, city, status]);
+
+  const pageIds = rows.map((row) => row.id);
+  const selectedOnPage = pageIds.filter((id) => selectedIds.has(id)).length;
+  const pageFullySelected =
+    pageIds.length > 0 && (allMatching || selectedOnPage === pageIds.length);
+  const selectedCount = allMatching ? count : selectedIds.size;
+  const chosenAction = BULK_ACTIONS.find((option) => option.value === bulkAction);
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate =
+        !allMatching && selectedOnPage > 0 && selectedOnPage < pageIds.length;
+    }
+  }, [allMatching, pageIds.length, selectedOnPage]);
+
   const applyFilters = () => {
     setPage(1);
     load();
+  };
+
+  const togglePage = (checked: boolean) => {
+    if (!checked && allMatching) {
+      setAllMatching(false);
+      setSelectedIds(new Set());
+      return;
+    }
+    setAllMatching(false);
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      pageIds.forEach((id) => {
+        if (checked) next.add(id);
+        else next.delete(id);
+      });
+      return next;
+    });
+  };
+
+  const toggleRow = (id: number, checked: boolean) => {
+    setSelectedIds((current) => {
+      const next = allMatching ? new Set(pageIds) : new Set(current);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    setAllMatching(false);
+  };
+
+  const applyBulk = async () => {
+    if (!chosenAction || selectedCount === 0) return;
+    setApplying(true);
+    setError("");
+    setMessage("");
+    const body = allMatching
+      ? {
+          action: chosenAction.value,
+          selection: "filters",
+          filters: {
+            search: search.trim(),
+            city: city.trim(),
+            status,
+          },
+        }
+      : {
+          action: chosenAction.value,
+          selection: "ids",
+          ids: Array.from(selectedIds),
+        };
+    try {
+      const result = await apiFetch<BulkStatusResult>("/admin/businesses/bulk-status/", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      const failedIds = result.failed.map((item) => item.id);
+      const failureText = failedIds.length ? ` Failed IDs: ${failedIds.join(", ")}.` : "";
+      setMessage(
+        `Updated ${result.updated}. Skipped ${result.skipped} already ${result.target_status}. Failed ${result.failed.length}.${failureText}`
+      );
+      setConfirmOpen(false);
+      setSelectedIds(new Set());
+      setAllMatching(false);
+      setBulkAction("");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setApplying(false);
+    }
   };
 
   return (
@@ -125,6 +234,63 @@ export default function BusinessesListPage() {
       </section>
 
       <div className="panel">
+        <div className="bulk-actions">
+          <span>
+            {selectedCount} selected
+          </span>
+          <label className="form-field bulk-action-field">
+            <span className="sr-only">Bulk action</span>
+            <select
+              aria-label="Bulk action"
+              value={bulkAction}
+              onChange={(e) => setBulkAction(e.target.value as BulkAction | "")}
+            >
+              <option value="">Bulk actions</option>
+              {BULK_ACTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={selectedCount === 0 || !chosenAction || loading || applying}
+            onClick={() => setConfirmOpen(true)}
+          >
+            Apply
+          </button>
+        </div>
+        {pageFullySelected && count > rows.length ? (
+          <p className="selection-banner">
+            {allMatching ? (
+              <>
+                All {count} businesses matching these filters are selected.{" "}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => {
+                    setAllMatching(false);
+                    setSelectedIds(new Set(pageIds));
+                  }}
+                >
+                  Select only this page
+                </button>
+              </>
+            ) : (
+              <>
+                All {rows.length} businesses on this page are selected.{" "}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => setAllMatching(true)}
+                >
+                  Select all {count} matching filters
+                </button>
+              </>
+            )}
+          </p>
+        ) : null}
         {loading ? (
           <p className="muted">Loading businesses…</p>
         ) : rows.length === 0 ? (
@@ -132,6 +298,25 @@ export default function BusinessesListPage() {
         ) : (
           <DataTable
             rows={rows}
+            leading={{
+              header: (
+                <input
+                  ref={selectAllRef}
+                  type="checkbox"
+                  aria-label="Select all businesses on this page"
+                  checked={pageFullySelected}
+                  onChange={(e) => togglePage(e.target.checked)}
+                />
+              ),
+              cell: (row) => (
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${row.title}`}
+                  checked={allMatching || selectedIds.has(row.id)}
+                  onChange={(e) => toggleRow(row.id, e.target.checked)}
+                />
+              ),
+            }}
             columns={[
               { key: "id", label: "ID" },
               {
@@ -192,6 +377,34 @@ export default function BusinessesListPage() {
           </button>
         </div>
       </div>
+      {confirmOpen && chosenAction ? (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="bulk-confirm-title">
+          <div className="modal-card">
+            <h2 id="bulk-confirm-title">Confirm bulk action</h2>
+            <p>
+              Set {selectedCount} {selectedCount === 1 ? "business" : "businesses"} to {chosenAction.statusLabel}?
+            </p>
+            <p className="muted">
+              {chosenAction.value === "publish"
+                ? "Published businesses remain visible in public discovery."
+                : "Draft and hidden businesses are not shown in public discovery."}
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={applying}
+                onClick={() => setConfirmOpen(false)}
+              >
+                Cancel
+              </button>
+              <button type="button" disabled={applying} onClick={applyBulk}>
+                {applying ? "Applying…" : "Confirm"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

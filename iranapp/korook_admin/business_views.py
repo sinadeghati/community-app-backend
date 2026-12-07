@@ -21,6 +21,7 @@ from .business_admin import (
     validate_admin_business_required_fields,
     _client_ip,
 )
+from .business_deletion import MediaCleanupError, delete_business_and_media, partial_cleanup_message
 from .mixins import AdminAPIMixin
 from .pagination import AdminPageNumberPagination
 from .serializers import (
@@ -53,23 +54,94 @@ def _business_queryset():
 
 
 def _filter_businesses(qs, request):
-    search = (request.query_params.get("search") or "").strip()
+    return filter_business_queryset(qs, request.query_params)
+
+
+def filter_business_queryset(qs, params):
+    search = (params.get("search") or "").strip()
     if search:
         qs = qs.filter(
             Q(title__icontains=search)
             | Q(business_name__icontains=search)
             | Q(city__icontains=search)
         )
-    city = (request.query_params.get("city") or "").strip()
+    city = (params.get("city") or "").strip()
     if city:
         qs = qs.filter(city__icontains=city)
-    status_val = request.query_params.get("status")
+    status_val = (params.get("status") or "").strip()
     if status_val:
         qs = qs.filter(status=status_val)
-    premium_status = request.query_params.get("premium_status")
+    premium_status = (params.get("premium_status") or "").strip()
     if premium_status:
         qs = qs.filter(premium_status=premium_status)
     return qs
+
+
+BULK_STATUS_ACTIONS = {
+    "publish": Listing.Status.PUBLISHED,
+    "draft": Listing.Status.DRAFT,
+    "hide": Listing.Status.HIDDEN,
+}
+BULK_STATUS_CHUNK = 500
+MAX_EXPLICIT_BUSINESS_IDS = 500
+
+
+def _parse_explicit_ids(raw):
+    if not isinstance(raw, list) or not raw:
+        return None, "ids must be a non-empty list."
+    if len(raw) > MAX_EXPLICIT_BUSINESS_IDS:
+        return None, (
+            f"Select at most {MAX_EXPLICIT_BUSINESS_IDS} businesses, "
+            "or apply the action to all matching filters."
+        )
+    parsed = []
+    seen = set()
+    for item in raw:
+        if isinstance(item, bool):
+            return None, "ids must be positive integers."
+        if isinstance(item, int):
+            value = item
+        elif isinstance(item, str) and item.isdigit():
+            value = int(item)
+        else:
+            return None, "ids must be positive integers."
+        if value <= 0 or value in seen:
+            return None, "ids must be unique positive integers."
+        seen.add(value)
+        parsed.append(value)
+    return parsed, None
+
+
+def _invalid_status_filter(params):
+    status_val = (params.get("status") or "").strip()
+    if status_val and status_val not in Listing.Status.values:
+        return f"Unknown status filter: {status_val}."
+    premium_status = (params.get("premium_status") or "").strip()
+    if premium_status and premium_status not in Listing.PremiumStatus.values:
+        return f"Unknown premium_status filter: {premium_status}."
+    return None
+
+
+def apply_bulk_status(*, queryset, target_status):
+    """Update status only, in id chunks, without loading full listing rows."""
+    skipped = queryset.filter(status=target_status).count()
+    pending = queryset.exclude(status=target_status)
+    updated = 0
+    last_id = 0
+    while True:
+        chunk = list(
+            pending.filter(pk__gt=last_id)
+            .order_by("pk")
+            .values_list("pk", flat=True)[:BULK_STATUS_CHUNK]
+        )
+        if not chunk:
+            break
+        updated += Listing.objects.filter(pk__in=chunk).update(
+            status=target_status,
+            updated_at=timezone.now(),
+        )
+        last_id = chunk[-1]
+    return updated, skipped
 
 
 class AdminBusinessListCreateView(AdminAPIMixin, APIView):
@@ -175,15 +247,31 @@ class AdminBusinessDetailView(AdminAPIMixin, APIView):
         listing = Listing.objects.filter(pk=business_id).first()
         if not listing:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
-        title = listing.title
+        title = listing.business_name or listing.title
         lid = listing.id
-        listing.delete()
+        try:
+            deleted_files = delete_business_and_media(listing)
+        except MediaCleanupError as exc:
+            return Response(
+                {
+                    "detail": partial_cleanup_message(exc),
+                    "deleted_files": exc.deleted_files,
+                    "failed_file": exc.failed_file,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        file_count = len(deleted_files)
+        summary = f"Deleted business {title}"
+        if file_count == 1:
+            summary = f"{summary} and 1 media file"
+        elif file_count > 1:
+            summary = f"{summary} and {file_count} media files"
         log_admin_action(
             actor=request.user,
             action_type="business.delete",
             object_type="listing",
             object_id=lid,
-            summary=f"Deleted business {title}",
+            summary=summary,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -228,6 +316,80 @@ class AdminBusinessActionView(AdminAPIMixin, APIView):
             summary=f"Business action {action} on {listing.title}",
         )
         return Response(ListingAdminSerializer(listing, context={"request": request}).data)
+
+
+class AdminBusinessBulkStatusView(AdminAPIMixin, APIView):
+    """Change status for the current page selection or a filtered result set."""
+
+    def post(self, request):
+        action = request.data.get("action")
+        target_status = BULK_STATUS_ACTIONS.get(action)
+        if target_status is None:
+            return Response(
+                {"detail": "action must be publish, draft, or hide."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        selection = request.data.get("selection")
+        failed = []
+        if selection == "ids":
+            parsed_ids, error = _parse_explicit_ids(request.data.get("ids"))
+            if error:
+                return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+            found_ids = set(
+                Listing.objects.filter(pk__in=parsed_ids).values_list("pk", flat=True)
+            )
+            failed = [
+                {"id": business_id, "reason": "not_found"}
+                for business_id in parsed_ids
+                if business_id not in found_ids
+            ]
+            queryset = Listing.objects.filter(pk__in=found_ids)
+        elif selection == "filters":
+            filters = request.data.get("filters") or {}
+            if not isinstance(filters, dict):
+                return Response(
+                    {"detail": "filters must be an object."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            filter_error = _invalid_status_filter(filters)
+            if filter_error:
+                return Response(
+                    {"detail": filter_error},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            queryset = filter_business_queryset(Listing.objects.all(), filters)
+        else:
+            return Response(
+                {"detail": "selection must be ids or filters."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        matched = queryset.count()
+        updated, skipped = apply_bulk_status(
+            queryset=queryset,
+            target_status=target_status,
+        )
+        log_admin_action(
+            actor=request.user,
+            action_type=f"business.bulk_{action}",
+            object_type="listing",
+            object_id=0,
+            summary=(
+                f"Bulk {action} matched {matched}, "
+                f"updated {updated}, skipped {skipped}, failed {len(failed)}"
+            ),
+        )
+        return Response(
+            {
+                "action": action,
+                "target_status": target_status,
+                "matched": matched,
+                "updated": updated,
+                "skipped": skipped,
+                "failed": failed,
+            }
+        )
 
 
 class AdminBusinessGeocodeView(AdminAPIMixin, APIView):

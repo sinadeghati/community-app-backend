@@ -11,10 +11,31 @@ from .business_image_views import (
 )
 from .business_views import (
     AdminBusinessActionView,
+    AdminBusinessBulkStatusView,
     AdminBusinessDetailView,
     AdminBusinessGeocodeView,
     AdminBusinessListCreateView,
     AdminPremiumListingsView,
+)
+from .image_zip_views import (
+    AdminBusinessImageZipApplyView,
+    AdminBusinessImageZipView,
+)
+from .import_views import (
+    AdminBusinessImportApplyView,
+    AdminBusinessImportDetailView,
+    AdminBusinessImportListCreateView,
+)
+from .location_bulk_views import (
+    AdminBusinessImportLocationApprovalView,
+    AdminBusinessImportLocationCancelView,
+    AdminBusinessImportLocationCandidatesView,
+    AdminBusinessImportLocationFinishView,
+    AdminBusinessImportLocationPreviewView,
+)
+from .location_views import (
+    AdminBusinessLocationApprovalView,
+    AdminBusinessLocationPreviewView,
 )
 from .claim_views import (
     AdminClaimApproveView,
@@ -69,7 +90,72 @@ urlpatterns = [
     path("users/<int:user_id>/claims/", AdminUserClaimsView.as_view(), name="admin-users-claims"),
     path("users/<int:user_id>/reports/", AdminUserReportsView.as_view(), name="admin-users-reports"),
     path("businesses/", AdminBusinessListCreateView.as_view(), name="admin-businesses-list"),
+    path(
+        "business-imports/",
+        AdminBusinessImportListCreateView.as_view(),
+        name="admin-business-imports",
+    ),
+    path(
+        "business-imports/<int:batch_id>/apply/",
+        AdminBusinessImportApplyView.as_view(),
+        name="admin-business-import-apply",
+    ),
+    path(
+        "business-imports/<int:batch_id>/images/",
+        AdminBusinessImageZipView.as_view(),
+        name="admin-business-import-images",
+    ),
+    path(
+        "business-imports/<int:batch_id>/images/<int:image_import_id>/apply/",
+        AdminBusinessImageZipApplyView.as_view(),
+        name="admin-business-import-images-apply",
+    ),
+    path(
+        "business-imports/<int:batch_id>/location-candidates/",
+        AdminBusinessImportLocationCandidatesView.as_view(),
+        name="admin-business-import-location-candidates",
+    ),
+    path(
+        "business-imports/<int:batch_id>/location-previews/",
+        AdminBusinessImportLocationPreviewView.as_view(),
+        name="admin-business-import-location-previews",
+    ),
+    path(
+        "business-imports/<int:batch_id>/location-previews/cancel/",
+        AdminBusinessImportLocationCancelView.as_view(),
+        name="admin-business-import-location-previews-cancel",
+    ),
+    path(
+        "business-imports/<int:batch_id>/location-previews/finish/",
+        AdminBusinessImportLocationFinishView.as_view(),
+        name="admin-business-import-location-previews-finish",
+    ),
+    path(
+        "business-imports/<int:batch_id>/location-approvals/",
+        AdminBusinessImportLocationApprovalView.as_view(),
+        name="admin-business-import-location-approvals",
+    ),
+    path(
+        "business-imports/<int:batch_id>/",
+        AdminBusinessImportDetailView.as_view(),
+        name="admin-business-import-detail",
+    ),
+    path(
+        "businesses/bulk-status/",
+        AdminBusinessBulkStatusView.as_view(),
+        name="admin-businesses-bulk-status",
+    ),
     path("businesses/geocode/", AdminBusinessGeocodeView.as_view(), name="admin-businesses-geocode"),
+    path(
+        "businesses/<int:business_id>/location-preview/",
+        AdminBusinessLocationPreviewView.as_view(),
+        name="admin-businesses-location-preview",
+    ),
+    path(
+        "businesses/<int:business_id>/location-approval/",
+        AdminBusinessLocationApprovalView.as_view(),
+        name="admin-businesses-location-approval",
+    ),
     path("businesses/<int:business_id>/", AdminBusinessDetailView.as_view(), name="admin-businesses-detail"),
     path("businesses/<int:business_id>/images/", AdminBusinessImageView.as_view(), name="admin-businesses-images"),
     path(

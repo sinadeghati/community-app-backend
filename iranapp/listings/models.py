@@ -114,6 +114,7 @@ class Listing(models.Model):
         blank=True,
         unique=True,
     )
+    import_source_category = models.CharField(max_length=255, blank=True, default="")
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

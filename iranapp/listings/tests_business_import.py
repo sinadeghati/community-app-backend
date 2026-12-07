@@ -11,8 +11,15 @@ from django.core.management.base import CommandError
 from django.db import IntegrityError
 from django.test import TestCase
 
-from listings.business_import import PLACEHOLDER_EMAIL
-from listings.models import Listing
+from geocode.location_match import extract_zip
+from listings.business_import import (
+    PLACEHOLDER_EMAIL,
+    build_zip_recovery_plan,
+    image_targets_for_csv,
+)
+from django.core.files.base import ContentFile
+
+from listings.models import Listing, ListingImage
 from listings.unclaimed import UNCLAIMED_LISTING_USERNAME
 
 DEFAULT_FIELDS = [
@@ -795,6 +802,284 @@ class BusinessImportTests(TestCase):
         self.assertEqual(Listing.objects.count(), 0)
         self.assertEqual(self.placeholder_count(), 0)
 
+    def test_logo_and_cover_image_columns_are_tracking_notes(self):
+        existing = self.existing(import_source_id="src-tracked-existing")
+        kept = ListingImage.objects.create(
+            listing=existing,
+            role=ListingImage.Role.LOGO,
+            image=ContentFile(
+                b"\x89PNG\r\n\x1a\nexisting-logo",
+                name="existing-logo.png",
+            ),
+        )
+        original_name = kept.image.name
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="Tracked Kitchen",
+                    address="8 Track St",
+                    source_id="src-tracked-new",
+                    **{"Logo": "Yes", "Cover Image": "Need"},
+                ),
+                self.row(
+                    business_name="Existing Business",
+                    address="9 Harbor Dr",
+                    city="San Diego",
+                    source_id="src-tracked-existing",
+                    **{"Logo": "Needed", "Cover Image": ""},
+                ),
+            ],
+            fieldnames=DEFAULT_FIELDS + ["Logo", "Cover Image"],
+        )
+        dry_run = self.run_import(path, apply=False)
+        self.assertIn("mode: dry-run", dry_run)
+        self.assertIn("valid: 1", dry_run)
+        self.assertIn("created: 0", dry_run)
+        self.assertEqual(Listing.objects.count(), 1)
+        self.assertEqual(ListingImage.objects.count(), 1)
+
+        applied = self.run_import(path, apply=True)
+        self.assertIn("created: 1", applied)
+        created = Listing.objects.get(import_source_id="src-tracked-new")
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertEqual(created.logo_url, "")
+        self.assertEqual(created.gallery_urls, "")
+        self.assertEqual(created.images.count(), 0)
+        kept.refresh_from_db()
+        self.assertEqual(kept.listing_id, existing.id)
+        self.assertEqual(kept.role, ListingImage.Role.LOGO)
+        self.assertEqual(kept.image.name, original_name)
+        self.assertEqual(ListingImage.objects.count(), 1)
+
+        rejected = self.write_csv(
+            [self.row(business_name="Unsafe Image", source_id="src-image-url")],
+            fieldnames=DEFAULT_FIELDS + ["image"],
+        )
+        with self.assertRaises(CommandError) as caught:
+            self.run_import(rejected, apply=True)
+        self.assertIn("forbidden", str(caught.exception))
+        self.assertIn("image", str(caught.exception))
+        self.assertEqual(Listing.objects.filter(import_source_id="src-image-url").count(), 0)
+
+    def test_google_sheet_headers_normalize_without_importing_images(self):
+        fields = [
+            "Business Name",
+            "Category",
+            "Address",
+            "City",
+            "State",
+            "Source ID",
+            "Phone",
+            "Website",
+            "Email",
+            "Logo",
+            "Cover Image",
+        ]
+        path = self.write_csv(
+            [
+                {
+                    "Business Name": "Sheet Kitchen",
+                    "Category": "Food",
+                    "Address": "8 Sheet St",
+                    "City": "San Diego",
+                    "State": "CA",
+                    "Source ID": "src-sheet",
+                    "Phone": "(619) 555-0188",
+                    "Website": "https://sheet.example",
+                    "Email": "sheet@example.com",
+                    "Logo": "Yes",
+                    "Cover Image": "Need",
+                }
+            ],
+            fieldnames=fields,
+        )
+        dry_run = self.run_import(path, apply=False)
+        self.assertIn("mode: dry-run", dry_run)
+        self.assertIn("valid: 1", dry_run)
+        self.assertIn("created: 0", dry_run)
+        self.assertEqual(Listing.objects.count(), 0)
+        self.assertEqual(ListingImage.objects.count(), 0)
+
+        applied = self.run_import(path, apply=True)
+        self.assertIn("created: 1", applied)
+        created = Listing.objects.get(import_source_id="src-sheet")
+        self.assertEqual(created.business_name, "Sheet Kitchen")
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertEqual(created.phone, "(619) 555-0188")
+        self.assertEqual(created.website, "https://sheet.example")
+        self.assertEqual(created.contact_info, "sheet@example.com")
+        self.assertEqual(created.logo_url, "")
+        self.assertEqual(created.images.count(), 0)
+
+    def test_header_aliases_do_not_hide_duplicates_or_unknown_columns(self):
+        underscore = self.write_csv(
+            [
+                {
+                    "Business_Name": "Underscore Kitchen",
+                    "Category": "Food",
+                    "Address": "8 Underscore St",
+                    "City": "San Diego",
+                    "State": "CA",
+                    "source_id": "src-underscore",
+                }
+            ],
+            fieldnames=[
+                "Business_Name",
+                "Category",
+                "Address",
+                "City",
+                "State",
+                "source_id",
+            ],
+        )
+        output = self.run_import(underscore, apply=True)
+        self.assertIn("created: 1", output)
+        created = Listing.objects.get(import_source_id="src-underscore")
+        self.assertEqual(created.business_name, "Underscore Kitchen")
+        self.assertEqual(created.phone, "")
+
+        ambiguous = self.write_csv(
+            [self.row(business_name="Twice", source_id="src-twice")],
+            fieldnames=[
+                "Business Name",
+                "business_name",
+                "category",
+                "address",
+                "city",
+                "state",
+            ],
+        )
+        with self.assertRaises(CommandError) as caught:
+            self.run_import(ambiguous, apply=True)
+        self.assertIn("ambiguous duplicate", str(caught.exception))
+        self.assertEqual(Listing.objects.filter(import_source_id="src-twice").count(), 0)
+
+        unrelated = self.write_csv(
+            [
+                {
+                    "Business": "Not The Name",
+                    "Category": "Food",
+                    "Address": "1 Main",
+                    "City": "San Diego",
+                    "State": "CA",
+                    "Phone Number": "6195550199",
+                }
+            ],
+            fieldnames=[
+                "Business",
+                "Category",
+                "Address",
+                "City",
+                "State",
+                "Phone Number",
+            ],
+        )
+        with self.assertRaises(CommandError) as caught:
+            self.run_import(unrelated, apply=True)
+        self.assertIn("business_name", str(caught.exception))
+        self.assertEqual(Listing.objects.count(), 1)
+
+    def test_category_aliases_map_only_new_drafts_and_keep_the_source_label(self):
+        existing = self.existing(
+            import_source_id="src-alias-existing",
+            category="Food",
+            phone="(619) 555-0142",
+        )
+        before = self.snapshot(existing)
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="Alias Kitchen",
+                    category="Restaurant",
+                    address="8 Alias St",
+                    source_id="src-alias-new",
+                    phone="(619) 555-0191",
+                ),
+                self.row(
+                    business_name="Existing Business",
+                    category="Restaurant",
+                    address="9 Harbor Dr",
+                    city="San Diego",
+                    source_id="src-alias-existing",
+                    phone="(619) 555-0142",
+                ),
+                self.row(
+                    business_name="Needs Review Spa",
+                    category="Medical Spa",
+                    address="3 Review St",
+                    source_id="src-alias-spa",
+                    phone="(619) 555-0192",
+                ),
+            ]
+        )
+        dry_run = self.run_import(path, apply=False)
+        self.assertIn("valid: 1", dry_run)
+        self.assertIn("duplicate: 1", dry_run)
+        self.assertIn("invalid: 1", dry_run)
+        self.assertIn("created: 0", dry_run)
+        self.assertIn("not_map_ready: 1", dry_run)
+        self.assertEqual(Listing.objects.count(), 1)
+
+        applied = self.run_import(path, apply=True)
+        self.assertIn("created: 1", applied)
+        created = Listing.objects.get(import_source_id="src-alias-new")
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertEqual(created.category, "Food")
+        self.assertEqual(created.import_source_category, "Restaurant")
+        self.assertIsNone(created.latitude)
+        self.assertIsNone(created.longitude)
+        self.assertEqual(created.images.count(), 0)
+        self.assertFalse(Listing.objects.filter(import_source_id="src-alias-spa").exists())
+        self.assertFalse(Listing.objects.filter(category="Other", import_source_id="src-alias-spa").exists())
+        existing.refresh_from_db()
+        self.assertEqual(existing.category, "Food")
+        self.assertEqual(existing.import_source_category, "")
+        self.assertEqual(existing.status, Listing.Status.PUBLISHED)
+        self.assertEqual(self.snapshot(existing), before)
+
+        repeated = self.run_import(path, apply=True)
+        self.assertIn("created: 0", repeated)
+        self.assertIn("duplicate: 2", repeated)
+        created.refresh_from_db()
+        self.assertEqual(created.category, "Food")
+        self.assertEqual(created.import_source_category, "Restaurant")
+        self.assertEqual(Listing.objects.count(), 2)
+
+    def test_blank_source_id_is_assigned_only_on_new_drafts(self):
+        existing = self.existing(import_source_id="src-kept", phone="(619) 555-0177")
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="New Draft",
+                    address="1 New St",
+                    city="San Diego",
+                    state="CA",
+                    source_id="",
+                    phone="(619) 555-0188",
+                ),
+                self.row(
+                    business_name="Existing Business",
+                    address="9 Harbor Dr",
+                    city="San Diego",
+                    state="CA",
+                    source_id="",
+                    phone="(619) 555-0177",
+                ),
+            ]
+        )
+        output = self.run_import(path, apply=True)
+        self.assertIn("created: 1", output)
+        created = Listing.objects.get(business_name="New Draft")
+        self.assertTrue(created.import_source_id.startswith("csv-"))
+        existing.refresh_from_db()
+        self.assertEqual(existing.import_source_id, "src-kept")
+        self.assertEqual(existing.status, Listing.Status.PUBLISHED)
+        repeated = self.run_import(path, apply=True)
+        self.assertIn("created: 0", repeated)
+        created.refresh_from_db()
+        self.assertTrue(created.import_source_id.startswith("csv-"))
+        self.assertEqual(Listing.objects.filter(business_name="New Draft").count(), 1)
+
     def test_apply_allows_normalized_production_environment_name(self):
         for index, name in enumerate(("production", "Production", "PRODUCTION"), start=1):
             with self.subTest(environment=name):
@@ -879,6 +1164,180 @@ class BusinessImportTests(TestCase):
         self.assertFalse(
             Listing.objects.filter(business_name="First Rollback").exists()
         )
+
+    def test_zip_code_column_is_appended_as_text(self):
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="Leading Zero Market",
+                    address="100 Market St",
+                    city="Boston",
+                    state="MA",
+                    **{"ZIP Code": "02134"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        output = self.run_import(path, apply=True)
+        self.assertIn("created: 1", output)
+        created = Listing.objects.get(business_name="Leading Zero Market")
+        self.assertEqual(created.address, "100 Market St, 02134")
+        self.assertIsNone(created.latitude)
+        self.assertEqual(created.status, Listing.Status.DRAFT)
+        self.assertTrue(created.import_source_id.startswith("csv-"))
+        self.assertEqual(extract_zip(created.address), "02134")
+
+        repeated = self.run_import(path, apply=True)
+        self.assertIn("duplicate: 1", repeated)
+        self.assertEqual(Listing.objects.filter(business_name="Leading Zero Market").count(), 1)
+        created.refresh_from_db()
+        self.assertEqual(created.address, "100 Market St, 02134")
+
+    def test_existing_address_without_zip_remains_a_duplicate(self):
+        listing = self.existing(
+            business_name="Taba Rug Gallery",
+            title="Taba Rug Gallery",
+            address="7848 Girard Ave",
+            city="La Jolla",
+            state="CA",
+            status=Listing.Status.DRAFT,
+            latitude=32.8458,
+            longitude=-117.2743,
+            import_source_id="csv-existing-gallery",
+        )
+        path = self.write_csv(
+            [
+                self.row(
+                    business_name="Taba Rug Gallery",
+                    address="7848 Girard Ave",
+                    city="La Jolla",
+                    state="CA",
+                    **{"ZIP Code": "92037"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        output = self.run_import(path, apply=True)
+        self.assertIn("duplicate: 1", output)
+        self.assertEqual(Listing.objects.filter(business_name="Taba Rug Gallery").count(), 1)
+        listing.refresh_from_db()
+        self.assertEqual(listing.address, "7848 Girard Ave")
+        self.assertEqual(listing.latitude, 32.8458)
+        self.assertEqual(listing.longitude, -117.2743)
+        self.assertEqual(listing.status, Listing.Status.DRAFT)
+        self.assertEqual(listing.import_source_id, "csv-existing-gallery")
+        targets = image_targets_for_csv(Path(path).read_text(encoding="utf-8"))
+        self.assertIn(listing.id, targets.listings)
+
+    def test_conflicting_or_existing_zip_is_not_appended(self):
+        conflict = self.write_csv(
+            [
+                self.row(
+                    business_name="Conflict Shop",
+                    address="10 Main St, 92101",
+                    **{"ZIP Code": "92037"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        rejected = self.run_import(conflict, apply=True)
+        self.assertIn("ZIP code conflicts", rejected)
+        self.assertFalse(Listing.objects.filter(business_name="Conflict Shop").exists())
+
+        ambiguous = self.write_csv(
+            [
+                self.row(
+                    business_name="Ambiguous Shop",
+                    address="10 Main St, 92037, 92101",
+                    **{"ZIP Code": "92037"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        self.assertIn("conflicting ZIP codes", self.run_import(ambiguous, apply=True))
+        self.assertFalse(Listing.objects.filter(business_name="Ambiguous Shop").exists())
+
+        present = self.write_csv(
+            [
+                self.row(
+                    business_name="Same Zip Shop",
+                    address="10 Main St, 92037",
+                    **{"ZIP Code": "92037"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        self.assertIn("created: 1", self.run_import(present, apply=True))
+        saved = Listing.objects.get(business_name="Same Zip Shop")
+        self.assertEqual(saved.address, "10 Main St, 92037")
+
+        house = self.write_csv(
+            [
+                self.row(
+                    business_name="Five Digit House",
+                    address="10000 Main St",
+                    **{"ZIP Code": "92037"},
+                )
+            ],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        self.assertIn("created: 1", self.run_import(house, apply=True))
+        house_listing = Listing.objects.get(business_name="Five Digit House")
+        self.assertEqual(house_listing.address, "10000 Main St, 92037")
+        self.assertEqual(extract_zip(house_listing.address), "92037")
+
+        blank = self.write_csv(
+            [self.row(business_name="No Zip Shop", address="12 Plain St", **{"ZIP Code": ""})],
+            fieldnames=DEFAULT_FIELDS + ["ZIP Code"],
+        )
+        self.assertIn("created: 1", self.run_import(blank, apply=True))
+        self.assertEqual(
+            Listing.objects.get(business_name="No Zip Shop").address,
+            "12 Plain St",
+        )
+
+    def test_zip_recovery_plan_does_not_write(self):
+        listing = self.existing(
+            business_name="Recovered Gallery",
+            title="Recovered Gallery",
+            address="7848 Girard Ave",
+            city="La Jolla",
+            state="CA",
+            status=Listing.Status.DRAFT,
+            latitude=32.8,
+            longitude=-117.2,
+            import_source_id="csv-recover",
+        )
+        skipped = self.existing(
+            business_name="Blank Zip Gallery",
+            title="Blank Zip Gallery",
+            address="1 Blank St",
+            city="La Jolla",
+            state="CA",
+            status=Listing.Status.PUBLISHED,
+            import_source_id="csv-blank",
+        )
+        csv_text = (
+            "Business Name,Category,Address,City,State,ZIP Code\n"
+            "Recovered Gallery,Retail,7848 Girard Ave,La Jolla,CA,92037\n"
+            "Blank Zip Gallery,Retail,1 Blank St,La Jolla,CA,\n"
+        )
+        before = (listing.address, listing.latitude, listing.status, listing.import_source_id)
+        plan = build_zip_recovery_plan(csv_text, ["csv-recover", "csv-blank", "csv-missing"])
+        listing.refresh_from_db()
+        skipped.refresh_from_db()
+        self.assertEqual(
+            (listing.address, listing.latitude, listing.status, listing.import_source_id),
+            before,
+        )
+        self.assertEqual(skipped.status, Listing.Status.PUBLISHED)
+        self.assertEqual(plan[0].action, "append")
+        self.assertEqual(plan[0].listing_id, listing.id)
+        self.assertEqual(plan[0].original_address, "7848 Girard Ave")
+        self.assertEqual(plan[0].proposed_address, "7848 Girard Ave, 92037")
+        self.assertEqual(plan[1].action, "skip")
+        self.assertEqual(plan[1].reason, "ZIP code is blank")
+        self.assertEqual(plan[2].reason, "listing was not found")
 
     def snapshot(self, listing):
         return {

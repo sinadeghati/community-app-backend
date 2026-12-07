@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import connection
@@ -380,7 +382,11 @@ class AdminBusinessCrudTests(TestCase):
         )
 
     def test_create_business(self):
-        response = self.client.post(
+        with patch(
+            "korook_admin.business_admin.forward_geocode_address_line",
+            return_value=None,
+        ):
+            response = self.client.post(
             "/api/admin/businesses/",
             {
                 "title": "New Shop",
@@ -400,7 +406,11 @@ class AdminBusinessCrudTests(TestCase):
         self.assertEqual(body["owner_id"], self.owner.id)
 
     def test_create_unclaimed_business(self):
-        response = self.client.post(
+        with patch(
+            "korook_admin.business_admin.forward_geocode_address_line",
+            return_value=None,
+        ):
+            response = self.client.post(
             "/api/admin/businesses/",
             {
                 "title": "Unclaimed Shop",

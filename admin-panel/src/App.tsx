@@ -5,6 +5,7 @@ import LoginPage from "./pages/LoginPage";
 import UsersListPage from "./pages/users/UsersListPage";
 import UserDetailPage from "./pages/users/UserDetailPage";
 import BusinessesListPage from "./pages/businesses/BusinessesListPage";
+import BusinessImportPage from "./pages/imports/BusinessImportPage";
 import BusinessCreatePage from "./pages/businesses/BusinessCreatePage";
 import BusinessDetailPage from "./pages/businesses/BusinessDetailPage";
 import EventsListPage from "./pages/events/EventsListPage";
@@ -22,6 +23,7 @@ const NAV = [
   ["Dashboard", "/"],
   ["Users", "/users"],
   ["Businesses", "/businesses"],
+  ["CSV Import", "/imports"],
   ["Events", "/events"],
   ["Promotions", "/promotions"],
   ["Claims", "/claims"],
@@ -156,6 +158,7 @@ export default function App() {
               <Route path="/businesses/new" element={<BusinessCreatePage />} />
               <Route path="/businesses/:id" element={<BusinessDetailPage />} />
               <Route path="/businesses" element={<BusinessesListPage />} />
+              <Route path="/imports" element={<BusinessImportPage />} />
               <Route path="/events/new" element={<EventCreatePage />} />
               <Route path="/events/:id" element={<EventDetailPage />} />
               <Route path="/events" element={<EventsListPage />} />
