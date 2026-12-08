@@ -7,7 +7,6 @@ import BusinessFormFields from "./BusinessFormFields";
 import BusinessMediaSection from "./BusinessMediaSection";
 import CategorySelect from "./CategorySelect";
 import OwnerUserSelect from "./OwnerUserSelect";
-import { geocodeBusinessAddress } from "./geocodeBusinessAddress";
 import type { ParsedAddressSelection } from "./nominatimAddress";
 import {
   businessFormMainSnapshot,
@@ -77,7 +76,6 @@ export default function BusinessDetailPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
-  const [geocoding, setGeocoding] = useState(false);
   const [geocodeError, setGeocodeError] = useState("");
   const [locationPreview, setLocationPreview] = useState<LocationPreview | null>(null);
   const [previewingLocation, setPreviewingLocation] = useState(false);
@@ -318,38 +316,6 @@ export default function BusinessDetailPage() {
     }
   };
 
-  const handleGeocode = async () => {
-    if (!form) return;
-    const requiredMessage = validateBusinessFormRequired(form);
-    if (requiredMessage) {
-      setGeocodeError(requiredMessage);
-      return;
-    }
-    setGeocoding(true);
-    setGeocodeError("");
-    try {
-      const result = await geocodeBusinessAddress({
-        address: form.address,
-        city: form.city,
-        state: form.state,
-      });
-      setForm((current) =>
-        current
-          ? {
-              ...current,
-              latitude: String(result.latitude),
-              longitude: String(result.longitude),
-            }
-          : current
-      );
-      setMessage("Address geocoded. Click Save changes to persist coordinates.");
-    } catch (e) {
-      setGeocodeError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setGeocoding(false);
-    }
-  };
-
   const saveOwner = async () => {
     if (!form) return;
     setSaving(true);
@@ -464,16 +430,6 @@ export default function BusinessDetailPage() {
                   <input value={form.longitude} onChange={(e) => updateField("longitude", e.target.value)} />
                 </label>
               </div>
-              {business.status !== "draft" ? (
-                <button
-                  type="button"
-                  className="button-link secondary geocode-button"
-                  onClick={handleGeocode}
-                  disabled={geocoding}
-                >
-                  {geocoding ? "Geocoding…" : "Geocode address"}
-                </button>
-              ) : null}
               {geocodeError ? <small className="field-error">{geocodeError}</small> : null}
             </div>
             {business.status === "draft" ? (

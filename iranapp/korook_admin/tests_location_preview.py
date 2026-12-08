@@ -313,9 +313,24 @@ class LocationPreviewTests(TestCase):
 
 
 class NominatimSharedLimitTests(TestCase):
+    @override_settings(
+        GEOCODE_UPSTREAM_MIN_INTERVAL_SECONDS=0.01,
+        NOMINATIM_BASE_URL="http://127.0.0.1:9",
+    )
     @patch("geocode.nominatim.urllib.request.urlopen")
-    def test_sqlite_does_not_call_nominatim_without_a_shared_lock(self, mock_urlopen):
+    def test_database_without_a_shared_lock_does_not_call_nominatim(self, mock_urlopen):
+        from django.db import connection
+
         from geocode.nominatim import GeocodeUpstreamError, search_nominatim
+
+        if connection.features.has_select_for_update:
+            mock_response = mock_urlopen.return_value.__enter__.return_value
+            mock_response.getcode.return_value = 200
+            mock_response.read.return_value = b"[]"
+            self.assertEqual(search_nominatim({"q": "100 Harbor Drive, San Diego"}), [])
+            mock_urlopen.assert_called_once()
+            self.assertIn("127.0.0.1", mock_urlopen.call_args.args[0].full_url)
+            return
 
         with self.assertRaises(GeocodeUpstreamError):
             search_nominatim({"q": "100 Harbor Drive, San Diego"})

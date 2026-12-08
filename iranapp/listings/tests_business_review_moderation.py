@@ -1,42 +1,20 @@
-import os
-
-from django.conf import settings
 from django.contrib.auth.models import User
-from django.db import connection
 from django.test import Client, TestCase
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from accounts.models import get_or_create_email_profile
+from core.test_database import assert_isolated_database, refuse_remote_database
 from korook_platform.models import AdminAuditLog, ContentReport
 from listings.models import BusinessReview, Listing
 
 
-def _refuse_remote_database():
-    database_url = os.environ.get("DATABASE_URL") or ""
-    if database_url.strip():
-        raise RuntimeError("Refusing review moderation tests because DATABASE_URL is set.")
-    if "korook.com" in database_url.casefold():
-        raise RuntimeError("Refusing review moderation tests aimed at api.korook.com.")
-    database = settings.DATABASES["default"]
-    engine = str(database.get("ENGINE", ""))
-    name = str(database.get("NAME", ""))
-    host = str(database.get("HOST", ""))
-    if "sqlite" not in engine:
-        raise RuntimeError("Refusing review moderation tests because the database is not SQLite.")
-    for marker in (name, host, database_url):
-        folded = marker.casefold()
-        if "korook.com" in folded or "railway" in folded:
-            raise RuntimeError("Refusing review moderation tests because the database target is remote.")
-
-
-_refuse_remote_database()
+refuse_remote_database("review moderation tests")
 
 
 class ReviewReportingAndModerationTests(TestCase):
     def setUp(self):
-        _refuse_remote_database()
-        self.assertEqual(connection.vendor, "sqlite")
+        assert_isolated_database(self)
         self.client = APIClient()
         self.admin = Client(enforce_csrf_checks=False)
         self.password = "SecurePass123!"

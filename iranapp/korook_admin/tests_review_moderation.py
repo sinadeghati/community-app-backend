@@ -1,36 +1,18 @@
-import os
-
-from django.conf import settings
 from django.contrib.auth.models import User
-from django.db import connection
 from django.test import Client, TestCase
 
 from accounts.models import get_or_create_email_profile
+from core.test_database import assert_isolated_database, refuse_remote_database
 from korook_platform.models import AdminAuditLog, ContentReport
 from listings.models import BusinessReview, Listing
 
 
-def _refuse_remote_database():
-    database_url = os.environ.get("DATABASE_URL") or ""
-    if database_url.strip():
-        raise RuntimeError("Refusing admin review tests because DATABASE_URL is set.")
-    if "korook.com" in database_url.casefold():
-        raise RuntimeError("Refusing admin review tests aimed at api.korook.com.")
-    database = settings.DATABASES["default"]
-    if "sqlite" not in str(database.get("ENGINE", "")):
-        raise RuntimeError("Refusing admin review tests because the database is not SQLite.")
-    for marker in (str(database.get("NAME", "")), str(database.get("HOST", "")), database_url):
-        if "korook.com" in marker.casefold() or "railway" in marker.casefold():
-            raise RuntimeError("Refusing admin review tests because the database target is remote.")
-
-
-_refuse_remote_database()
+refuse_remote_database("admin review tests")
 
 
 class AdminReviewQueueTests(TestCase):
     def setUp(self):
-        _refuse_remote_database()
-        self.assertEqual(connection.vendor, "sqlite")
+        assert_isolated_database(self)
         self.client = Client(enforce_csrf_checks=False)
         self.password = "StaffPass!234"
         self.staff = User.objects.create_user(

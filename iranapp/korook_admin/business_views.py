@@ -5,11 +5,6 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from geocode.nominatim import (
-    GeocodeRateLimitError,
-    GeocodeUpstreamError,
-    forward_geocode_address_line,
-)
 from korook_admin.audit import log_admin_action
 from listings.coordinates import PUBLISH_COORDINATES_REQUIRED, coordinates_are_valid
 from listings.models import Listing, ListingImage
@@ -20,7 +15,6 @@ from .business_admin import (
     invalid_zero_coordinates,
     resolve_coordinates_for_admin,
     validate_admin_business_required_fields,
-    _client_ip,
 )
 from .business_deletion import MediaCleanupError, delete_business_and_media, partial_cleanup_message
 from .mixins import AdminAPIMixin
@@ -277,35 +271,14 @@ class AdminBusinessActionView(AdminAPIMixin, APIView):
 
 
 class AdminBusinessGeocodeView(AdminAPIMixin, APIView):
-    """Resolve latitude/longitude for an admin-entered US address."""
+    """Reject automatic first-result geocoding. Staff select a search result instead."""
 
     def post(self, request):
-        address = (request.data.get("address") or "").strip()
-        city = (request.data.get("city") or "").strip()
-        state = (request.data.get("state") or "").strip()
-        if not address or not city or not state:
-            return Response(
-                {"detail": "address, city, and state are required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        try:
-            coords = forward_geocode_address_line(
-                address=address,
-                city=city,
-                state=state,
-                client_ip=_client_ip(request),
-            )
-        except GeocodeRateLimitError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-        except GeocodeUpstreamError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
-        if not coords:
-            return Response(
-                {"detail": "Could not geocode this address. Check the street, city, and state."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        latitude, longitude = coords
-        return Response({"latitude": latitude, "longitude": longitude})
+        del request
+        return Response(
+            {"detail": "Select an address search result before saving coordinates."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
 
 class AdminPremiumListingsView(AdminAPIMixin, APIView):

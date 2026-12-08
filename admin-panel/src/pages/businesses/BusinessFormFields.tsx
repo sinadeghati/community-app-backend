@@ -17,9 +17,6 @@ type Props = {
   includeOwner?: boolean;
   hideBusinessName?: boolean;
   hideOwner?: boolean;
-  onGeocodeAddress?: () => void;
-  geocoding?: boolean;
-  geocodeError?: string;
   onAddressAutofill?: (selection: ParsedAddressSelection) => void;
   /** Hide field groups already shown elsewhere on the business detail page. */
   omitSections?: {
@@ -40,9 +37,6 @@ export default function BusinessFormFields({
   includeOwner = false,
   hideBusinessName = false,
   hideOwner = false,
-  onGeocodeAddress,
-  geocoding = false,
-  geocodeError = "",
   onAddressAutofill,
   omitSections = {},
 }: Props) {
@@ -169,7 +163,7 @@ export default function BusinessFormFields({
             <input
               value={values.latitude}
               onChange={(e) => onChange("latitude", e.target.value)}
-              placeholder="Optional — use geocode"
+              placeholder="Filled when you select a search result"
             />
           </label>
           <label className="form-field">
@@ -177,21 +171,10 @@ export default function BusinessFormFields({
             <input
               value={values.longitude}
               onChange={(e) => onChange("longitude", e.target.value)}
-              placeholder="Optional — use geocode"
+              placeholder="Filled when you select a search result"
             />
           </label>
         </div>
-        {onGeocodeAddress ? (
-          <button
-            type="button"
-            className="button-link secondary geocode-button"
-            onClick={onGeocodeAddress}
-            disabled={geocoding}
-          >
-            {geocoding ? "Geocoding…" : "Geocode address"}
-          </button>
-        ) : null}
-        {geocodeError ? <small className="field-error">{geocodeError}</small> : null}
         {fieldError(errors, "latitude") ? (
           <small className="field-error">{fieldError(errors, "latitude")}</small>
         ) : null}

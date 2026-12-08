@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import connection
@@ -448,6 +450,15 @@ class AdminBusinessCrudTests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 400)
+        with patch("geocode.nominatim.search_nominatim") as search:
+            complete = self.client.post(
+                "/api/admin/businesses/geocode/",
+                {"address": "100 Harbor Drive", "city": "San Diego", "state": "CA"},
+                content_type="application/json",
+            )
+        self.assertEqual(complete.status_code, 400)
+        self.assertIn("search result", complete.json()["detail"].lower())
+        search.assert_not_called()
 
     def test_claim_approve_assigns_owner_without_duplicating_listing(self):
         unclaimed = Listing.objects.create(
