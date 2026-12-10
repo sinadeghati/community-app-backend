@@ -61,7 +61,9 @@ class ListingSerializer(serializers.ModelSerializer):
             "images",
             "posted_days_ago",
             "is_unclaimed",
+            "status",
         ]
+        read_only_fields = ["status"]
 
     def create(self, validated_data):
         listing = super().create(validated_data)

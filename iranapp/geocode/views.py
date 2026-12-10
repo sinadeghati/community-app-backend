@@ -51,10 +51,11 @@ def explicit_nominatim_lookup(raw: dict) -> bool:
 
 
 class GeocodeSuggestView(APIView):
-    """Read-only address lookup for installed clients.
+    """Read-only lookup for installed clients.
 
     Keystroke autocomplete and map-biased searches return an empty list and
-    do not call Nominatim. A complete address lookup still returns a JSON list.
+    do not call Nominatim. One finished street address, or one submitted
+    city or neighborhood with a state, returns a JSON list.
     """
 
     permission_classes = [AllowAny]
@@ -62,9 +63,11 @@ class GeocodeSuggestView(APIView):
     def get(self, request):
         q = (request.query_params.get("q") or "").strip()
         street = (request.query_params.get("street") or "").strip()
-        if not q and not street:
+        city = (request.query_params.get("city") or "").strip()
+        state = (request.query_params.get("state") or "").strip()
+        if not q and not street and not (city and state):
             return Response(
-                {"detail": "Query parameter q or street is required."},
+                {"detail": "Query parameter q, street, or city and state is required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 

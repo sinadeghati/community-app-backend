@@ -90,6 +90,97 @@ class GeocodeSuggestViewTests(TestCase):
         mock_search.assert_not_called()
 
     @patch("geocode.views.search_nominatim", return_value=SAMPLE_RESULT)
+    def test_mobile_full_address_search(self, mock_search):
+        response = self.client.get(
+            "/api/geocode/suggest/",
+            {
+                "q": "4440 Twain Ave, San Diego, CA",
+                "format": "json",
+                "addressdetails": "1",
+                "limit": "5",
+                "countrycodes": "us",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()[0]["place_id"], 123456)
+        mock_search.assert_called_once()
+        forwarded = mock_search.call_args.args[0]
+        self.assertEqual(forwarded["limit"], "5")
+        self.assertNotIn("viewbox", forwarded)
+        self.assertNotIn("bounded", forwarded)
+
+    @patch("geocode.views.search_nominatim", return_value=SAMPLE_RESULT)
+    def test_mobile_city_state_search(self, mock_search):
+        response = self.client.get(
+            "/api/geocode/suggest/",
+            {
+                "city": "San Diego",
+                "state": "CA",
+                "format": "json",
+                "addressdetails": "1",
+                "limit": "1",
+                "countrycodes": "us",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()), 1)
+        mock_search.assert_called_once()
+        forwarded = mock_search.call_args.args[0]
+        self.assertEqual(forwarded["city"], "San Diego")
+        self.assertEqual(forwarded["state"], "CA")
+        self.assertEqual(forwarded["limit"], "1")
+        self.assertNotIn("q", forwarded)
+        self.assertNotIn("viewbox", forwarded)
+
+    @patch("geocode.views.search_nominatim", return_value=SAMPLE_RESULT)
+    def test_mobile_neighborhood_search(self, mock_search):
+        response = self.client.get(
+            "/api/geocode/suggest/",
+            {
+                "city": "La Jolla",
+                "state": "CA",
+                "format": "json",
+                "addressdetails": "1",
+                "limit": "1",
+                "countrycodes": "us",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()), 1)
+        mock_search.assert_called_once()
+        forwarded = mock_search.call_args.args[0]
+        self.assertEqual(forwarded["city"], "La Jolla")
+        self.assertEqual(forwarded["state"], "CA")
+        self.assertEqual(forwarded["limit"], "1")
+
+    @patch("geocode.views.search_nominatim", return_value=SAMPLE_RESULT)
+    def test_place_autocomplete_and_biased_city_do_not_call_nominatim(self, mock_search):
+        biased = self.client.get(
+            "/api/geocode/suggest/",
+            {
+                "city": "San Diego",
+                "state": "CA",
+                "limit": "1",
+                "viewbox": "-117.3,32.9,-117.0,32.6",
+                "bounded": "1",
+            },
+        )
+        many = self.client.get(
+            "/api/geocode/suggest/",
+            {"city": "San Diego", "state": "CA", "limit": "8"},
+        )
+        city_only = self.client.get(
+            "/api/geocode/suggest/",
+            {"city": "La Jolla", "limit": "1"},
+        )
+        self.assertEqual(biased.status_code, 200)
+        self.assertEqual(biased.json(), [])
+        self.assertEqual(many.status_code, 200)
+        self.assertEqual(many.json(), [])
+        self.assertEqual(city_only.status_code, 400)
+        mock_search.assert_not_called()
+
+    @patch("geocode.views.search_nominatim", return_value=SAMPLE_RESULT)
     def test_structured_street_query_supported(self, mock_search):
         response = self.client.get(
             "/api/geocode/suggest/",
@@ -220,6 +311,46 @@ class NominatimClientTests(TestCase):
 
         self.assertEqual(mock_urlopen.call_count, 2)
         self.assertEqual(GeocodeResultCache.objects.count(), 1)
+
+    @override_settings(GEOCODE_UPSTREAM_MIN_INTERVAL_SECONDS=0)
+    @patch("geocode.nominatim.urllib.request.urlopen")
+    def test_city_state_lookup_is_one_upstream_request(self, mock_urlopen):
+        from geocode.nominatim import search_nominatim
+
+        mock_response = mock_urlopen.return_value.__enter__.return_value
+        mock_response.getcode.return_value = 200
+        mock_response.read.return_value = b'[{"place_id": 9}]'
+
+        results = search_nominatim(
+            {
+                "city": "La Jolla",
+                "state": "CA",
+                "format": "json",
+                "addressdetails": "1",
+                "limit": "1",
+                "countrycodes": "us",
+            }
+        )
+
+        self.assertEqual(results, [{"place_id": 9}])
+        self.assertEqual(mock_urlopen.call_count, 1)
+        url = mock_urlopen.call_args.args[0].full_url
+        self.assertIn("city=La+Jolla", url)
+        self.assertIn("state=CA", url)
+        self.assertIn("limit=1", url)
+        self.assertNotIn("viewbox", url)
+        self.assertNotIn("q=", url)
+
+    @override_settings(GEOCODE_UPSTREAM_MIN_INTERVAL_SECONDS=0)
+    @patch("geocode.nominatim.urllib.request.urlopen")
+    def test_city_suggestion_limit_does_not_call_nominatim(self, mock_urlopen):
+        from geocode.nominatim import search_nominatim
+
+        self.assertEqual(
+            search_nominatim({"city": "San Diego", "state": "CA", "limit": "8"}),
+            [],
+        )
+        mock_urlopen.assert_not_called()
 
     def test_normalize_filters_unknown_params(self):
         from geocode.nominatim import normalize_query_params

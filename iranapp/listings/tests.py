@@ -89,6 +89,57 @@ class MyListingOwnershipTests(TestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["title"], "New Business")
+        self.assertTrue(response.data["id"])
+        self.assertEqual(response.data["status"], Listing.Status.DRAFT)
+        self.assertIn("business_name", response.data)
+        self.assertIn("latitude", response.data)
+        self.assertIn("longitude", response.data)
+
+    def test_create_with_coordinates_returns_published_status(self):
+        self._login("user_a")
+        response = self.client.post(
+            "/api/listings/",
+            {
+                "title": "Published Cafe",
+                "city": "San Diego",
+                "state": "CA",
+                "contact_info": "cafe@example.com",
+                "latitude": 32.7157,
+                "longitude": -117.1611,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["status"], Listing.Status.PUBLISHED)
+        self.assertEqual(response.data["latitude"], 32.7157)
+        self.assertEqual(response.data["longitude"], -117.1611)
+
+    def test_draft_listing_is_absent_from_public_discovery(self):
+        self._login("user_a")
+        created = self.client.post(
+            "/api/listings/",
+            {
+                "title": "Hidden Draft",
+                "city": "San Diego",
+                "state": "CA",
+                "contact_info": "draft@example.com",
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        draft_id = created.data["id"]
+        self.assertEqual(created.data["status"], Listing.Status.DRAFT)
+
+        public = APIClient()
+        listing = public.get("/api/listings/")
+        self.assertEqual(listing.status_code, status.HTTP_200_OK)
+        self.assertNotIn(draft_id, [item["id"] for item in listing.data])
+        detail = public.get(f"/api/listings/{draft_id}/")
+        self.assertEqual(detail.status_code, status.HTTP_404_NOT_FOUND)
+
+        mine = self.client.get("/api/my-listing/")
+        self.assertEqual(mine.status_code, status.HTTP_200_OK)
+        self.assertIn(draft_id, [item["id"] for item in mine.data])
 
     def test_authenticated_user_can_edit_own_listing(self):
         self._login("user_a")

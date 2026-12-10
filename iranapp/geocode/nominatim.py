@@ -205,7 +205,21 @@ def search_nominatim(
     client_ip: str = "",
 ) -> list[dict]:
     params = normalize_query_params(raw_params)
-    if not params.get("q") and not params.get("street"):
+    # Map bias is an autocomplete signal. Never forward it upstream.
+    params.pop("viewbox", None)
+    params.pop("bounded", None)
+    explicit_place = (
+        not params.get("q")
+        and not params.get("street")
+        and bool(params.get("city"))
+        and bool(params.get("state"))
+    )
+    if explicit_place:
+        raw_limit = str(raw_params.get("limit") or "").strip()
+        if raw_limit not in ("", "1"):
+            return []
+        params["limit"] = "1"
+    elif not params.get("q") and not params.get("street"):
         return []
 
     enforce_client_rate_limit(client_ip)
