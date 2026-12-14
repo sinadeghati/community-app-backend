@@ -57,6 +57,13 @@ class Listing(models.Model):
     phone = models.CharField(max_length=50, blank=True, default="")
     website = models.URLField(blank=True, default="")
     instagram = models.CharField(max_length=255, blank=True, default="")
+    street_address = models.CharField(max_length=255, blank=True, default="")
+    postal_code = models.CharField(max_length=20, blank=True, default="")
+    business_hours = models.JSONField(null=True, blank=True)
+    hours_configured = models.BooleanField(default=False)
+    business_email = models.EmailField(blank=True, default="")
+    business_offerings = models.JSONField(blank=True, default=list)
+    business_updates = models.JSONField(blank=True, default=list)
     category = models.CharField(max_length=50, blank=True, default="")
     latitude = models.FloatField(null=True, blank=True)
     longitude = models.FloatField(null=True, blank=True)
@@ -142,6 +149,8 @@ class ListingImage(models.Model):
         LOGO = "logo", "Logo"
         COVER = "cover", "Cover"
         GALLERY = "gallery", "Gallery"
+        OFFERING = "offering", "Offering"
+        ANNOUNCEMENT = "announcement", "Announcement"
 
     class MediaStatus(models.TextChoices):
         ACTIVE = "active", "Active"
