@@ -285,9 +285,11 @@ def rollback_imported_drafts(*, batch: BusinessImportBatch, actor, confirmation:
         raise RollbackNotAllowed("Import rollback is disabled.")
 
     with transaction.atomic():
+        # Do not select_related the nullable rolled_back_by user. PostgreSQL
+        # rejects FOR UPDATE when that outer join is included, which made the
+        # Staging rollback POST return 500 before any listing was deleted.
         locked = (
             BusinessImportBatch.objects.select_for_update()
-            .select_related("rolled_back_by")
             .filter(pk=batch.pk)
             .first()
         )

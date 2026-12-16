@@ -2,6 +2,8 @@ import os
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.db.models.query import QuerySet
+from django.db.utils import NotSupportedError
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -536,6 +538,33 @@ class BusinessImportRollbackTests(TestCase):
                     response = self.rollback(created["id"], 1)
             self.assertEqual(response.status_code, 200, response.content)
             self.assertFalse(Listing.objects.filter(import_source_id=source_id).exists())
+
+    def test_rollback_does_not_lock_the_nullable_actor_join(self):
+        created = self.import_rows("lock.csv", business_row("Lock Cafe", "rollback-lock"))
+        real_select_related = QuerySet.select_related
+        real_select_for_update = QuerySet.select_for_update
+
+        def select_related(qs, *args, **kwargs):
+            if qs.query.select_for_update and (args or kwargs):
+                raise NotSupportedError(
+                    "FOR UPDATE cannot be applied to the nullable side of an outer join"
+                )
+            return real_select_related(qs, *args, **kwargs)
+
+        def select_for_update(qs, *args, **kwargs):
+            if qs.query.select_related:
+                raise NotSupportedError(
+                    "FOR UPDATE cannot be applied to the nullable side of an outer join"
+                )
+            return real_select_for_update(qs, *args, **kwargs)
+
+        with patch.object(QuerySet, "select_related", select_related), patch.object(
+            QuerySet, "select_for_update", select_for_update
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.rollback(created["id"], 1)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(Listing.objects.filter(import_source_id="rollback-lock").exists())
 
     def test_get_is_not_destructive(self):
         created = self.import_rows("get.csv", business_row("Get Cafe", "rollback-get"))
