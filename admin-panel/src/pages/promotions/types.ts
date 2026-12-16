@@ -161,6 +161,12 @@ export function placementLabel(value: string): string {
   return PLACEMENT_OPTIONS.find((o) => o.value === value)?.label || value;
 }
 
+export function promotionListPath(placement: string): string {
+  if (placement === "explore_hero") return "/explore-ads";
+  if (placement === "home_hero") return "/home-images";
+  return "/promotions";
+}
+
 export function promotionToFormValues(promo: PromotionDetail): PromotionFormValues {
   return {
     advertiser_name: promo.advertiser_name,

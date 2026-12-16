@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useState } from "react";
 import { ApiError, apiFetch } from "../../api";
 import { StatusBanner } from "../adminShared";
@@ -6,6 +6,7 @@ import {
   DESTINATION_OPTIONS,
   PLACEMENT_OPTIONS,
   formValuesToPayload,
+  promotionListPath,
   type PromotionFormValues,
 } from "./types";
 
@@ -31,9 +32,27 @@ const INITIAL: PromotionFormValues = {
   admin_note: "",
 };
 
+function initialForm(placement: string | null): PromotionFormValues {
+  if (placement === "explore_hero") {
+    return { ...INITIAL, placement: "explore_hero" };
+  }
+  if (placement === "home_hero") {
+    return {
+      ...INITIAL,
+      placement: "home_hero",
+      advertiser_name: "Korook",
+      channel: "editorial_culture",
+    };
+  }
+  return INITIAL;
+}
+
 export default function PromotionCreatePage() {
   const navigate = useNavigate();
-  const [form, setForm] = useState<PromotionFormValues>(INITIAL);
+  const [params] = useSearchParams();
+  const requestedPlacement = params.get("placement");
+  const placementLocked = requestedPlacement === "explore_hero" || requestedPlacement === "home_hero";
+  const [form, setForm] = useState<PromotionFormValues>(() => initialForm(requestedPlacement));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -54,7 +73,7 @@ export default function PromotionCreatePage() {
         method: "POST",
         body: JSON.stringify(formValuesToPayload(form)),
       });
-      navigate(`/promotions/${created.id}`, { state: { message: "Promotion created." } });
+      navigate(`/promotions/${created.id}`, { state: { message: form.placement === "home_hero" ? "Home image created." : form.placement === "explore_hero" ? "Explore ad created." : "Promotion created." } });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
     } finally {
@@ -66,10 +85,10 @@ export default function PromotionCreatePage() {
     <div>
       <div className="page-header">
         <div>
-          <h1>Create promotion</h1>
+          <h1>{form.placement === "home_hero" && placementLocked ? "Create Home image" : form.placement === "explore_hero" && placementLocked ? "Create Explore ad" : "Create promotion"}</h1>
           <p className="muted">Add a hero banner or sponsored placement.</p>
         </div>
-        <Link className="button-link secondary" to="/promotions">Back</Link>
+        <Link className="button-link secondary" to={promotionListPath(placementLocked ? form.placement : "")}>Back</Link>
       </div>
       <StatusBanner error={error} message="" />
       <form className="panel form-grid" onSubmit={handleSubmit}>
@@ -77,10 +96,12 @@ export default function PromotionCreatePage() {
         <label className="form-field"><span>Advertiser</span><input value={form.advertiser_name} onChange={(e) => update("advertiser_name", e.target.value)} /></label>
         <label className="form-field span-2"><span>Subtitle</span><input value={form.subtitle} onChange={(e) => update("subtitle", e.target.value)} /></label>
         <label className="form-field"><span>Placement</span>
-          <select value={form.placement} onChange={(e) => update("placement", e.target.value)}>
+          <select value={form.placement} disabled={placementLocked} onChange={(e) => update("placement", e.target.value)}>
             {PLACEMENT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </label>
+        <label className="form-field"><span>Channel</span><input value={form.channel} onChange={(e) => update("channel", e.target.value)} /></label>
+        <label className="form-field"><span>Sponsored label</span><input value={form.sponsored_label} onChange={(e) => update("sponsored_label", e.target.value)} /></label>
         <label className="form-field"><span>Priority</span><input type="number" value={form.display_priority} onChange={(e) => update("display_priority", e.target.value)} /></label>
         <label className="form-field"><span>Start</span><input type="datetime-local" value={form.starts_at} onChange={(e) => update("starts_at", e.target.value)} /></label>
         <label className="form-field"><span>End</span><input type="datetime-local" value={form.ends_at} onChange={(e) => update("ends_at", e.target.value)} /></label>

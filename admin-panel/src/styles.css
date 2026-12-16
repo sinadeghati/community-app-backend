@@ -33,6 +33,7 @@ body {
   border-radius: 8px;
 }
 .sidebar a:hover { background: rgba(255,255,255,0.08); }
+.sidebar a.active { background: rgba(255,255,255,0.16); }
 .brand { font-weight: 700; font-size: 1.1rem; margin-bottom: 0.5rem; }
 .logout {
   margin-top: auto;
