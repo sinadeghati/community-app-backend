@@ -45,7 +45,7 @@ class Command(BaseCommand):
         created = 0
         if options["apply"]:
             try:
-                created = apply_import_plan(plan)
+                created = len(apply_import_plan(plan))
             except ImportAbort as exc:
                 raise CommandError(str(exc)) from exc
         self.stdout.write(format_report(plan, created=created, applied=options["apply"]))

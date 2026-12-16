@@ -44,6 +44,7 @@ from .import_views import (
     AdminBusinessImportApplyView,
     AdminBusinessImportDetailView,
     AdminBusinessImportListCreateView,
+    AdminBusinessImportRollbackView,
 )
 from .event_image_views import (
     AdminEventMediaDetailView,
@@ -98,6 +99,11 @@ urlpatterns = [
         "business-imports/<int:batch_id>/apply/",
         AdminBusinessImportApplyView.as_view(),
         name="admin-business-import-apply",
+    ),
+    path(
+        "business-imports/<int:batch_id>/rollback/",
+        AdminBusinessImportRollbackView.as_view(),
+        name="admin-business-import-rollback",
     ),
     path(
         "business-imports/<int:batch_id>/images/",
