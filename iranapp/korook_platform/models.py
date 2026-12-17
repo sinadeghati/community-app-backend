@@ -430,6 +430,19 @@ class BusinessImportBatch(models.Model):
     last_created_count = models.PositiveIntegerField(default=0)
     failed_count = models.PositiveIntegerField(default=0)
     applied_at = models.DateTimeField(null=True, blank=True)
+    rolled_back_at = models.DateTimeField(null=True, blank=True)
+    rolled_back_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="business_import_rollbacks",
+    )
+    rollback_deleted_count = models.PositiveIntegerField(default=0)
+    rollback_skipped_count = models.PositiveIntegerField(default=0)
+    last_rollback_deleted_count = models.PositiveIntegerField(default=0)
+    rollback_deleted_ids = models.JSONField(default=list, blank=True)
+    rollback_skipped = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:

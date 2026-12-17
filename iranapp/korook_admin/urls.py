@@ -11,6 +11,7 @@ from .business_image_views import (
 )
 from .business_views import (
     AdminBusinessActionView,
+    AdminBusinessBulkStatusView,
     AdminBusinessDetailView,
     AdminBusinessGeocodeView,
     AdminBusinessListCreateView,
@@ -24,6 +25,7 @@ from .import_views import (
     AdminBusinessImportApplyView,
     AdminBusinessImportDetailView,
     AdminBusinessImportListCreateView,
+    AdminBusinessImportRollbackView,
 )
 from .location_bulk_views import (
     AdminBusinessImportLocationApprovalView,
@@ -100,6 +102,11 @@ urlpatterns = [
         name="admin-business-import-apply",
     ),
     path(
+        "business-imports/<int:batch_id>/rollback/",
+        AdminBusinessImportRollbackView.as_view(),
+        name="admin-business-import-rollback",
+    ),
+    path(
         "business-imports/<int:batch_id>/images/",
         AdminBusinessImageZipView.as_view(),
         name="admin-business-import-images",
@@ -138,6 +145,11 @@ urlpatterns = [
         "business-imports/<int:batch_id>/",
         AdminBusinessImportDetailView.as_view(),
         name="admin-business-import-detail",
+    ),
+    path(
+        "businesses/bulk-status/",
+        AdminBusinessBulkStatusView.as_view(),
+        name="admin-businesses-bulk-status",
     ),
     path("businesses/geocode/", AdminBusinessGeocodeView.as_view(), name="admin-businesses-geocode"),
     path(

@@ -14,6 +14,37 @@ type CreatedRow = {
   category?: string;
   source_category?: string;
   source_id?: string;
+  listing_id?: number;
+};
+
+type RollbackSkip = {
+  listing_id: number | null;
+  source_id: string;
+  reason: string;
+};
+
+type RollbackEligible = {
+  listing_id: number;
+  source_id: string;
+  normalized_name: string;
+  category: string;
+  listing_created_at: string | null;
+  batch_imported_at: string | null;
+  verification: string;
+};
+
+type ImportRollback = {
+  allowed: boolean;
+  eligible_count: number;
+  eligible: RollbackEligible[];
+  protected_count: number;
+  skipped: RollbackSkip[];
+  confirmation_phrase: string;
+  deleted_count: number;
+  skipped_count: number;
+  last_deleted_count: number;
+  rolled_back_at: string | null;
+  rolled_back_by_username: string;
 };
 
 type ImportSummary = {
@@ -41,6 +72,11 @@ type ImportReport = ImportSummary & {
   duplicate_rows: ImportIssue[];
   failed_rows: ImportIssue[];
   created_rows: CreatedRow[];
+  rolled_back_at: string | null;
+  rollback_deleted_count: number;
+  rollback_skipped_count: number;
+  last_rollback_deleted_count: number;
+  rollback: ImportRollback;
 };
 
 const COUNTS: { key: keyof ImportSummary; label: string }[] = [
@@ -63,6 +99,9 @@ export default function BusinessImportPage() {
   const [running, setRunning] = useState(false);
   const [importing, setImporting] = useState(false);
   const [confirmImport, setConfirmImport] = useState(false);
+  const [confirmRollback, setConfirmRollback] = useState(false);
+  const [rollbackPhrase, setRollbackPhrase] = useState("");
+  const [rollingBack, setRollingBack] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -125,6 +164,34 @@ export default function BusinessImportPage() {
       .finally(() => setImporting(false));
   };
 
+  const rollbackDrafts = () => {
+    if (!report?.rollback) return;
+    if (rollbackPhrase !== report.rollback.confirmation_phrase) return;
+    setRollingBack(true);
+    setError("");
+    setMessage("");
+    apiFetch<ImportReport>(`/admin/business-imports/${report.id}/rollback/`, {
+      method: "POST",
+      body: JSON.stringify({ confirmation: rollbackPhrase }),
+    })
+      .then((data) => {
+        setReport(data);
+        setConfirmRollback(false);
+        setRollbackPhrase("");
+        const deleted = data.rollback?.last_deleted_count ?? data.last_rollback_deleted_count;
+        setMessage(`${deleted} imported drafts deleted`);
+        return loadBatches();
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setRollingBack(false));
+  };
+
+  const canRollback = Boolean(
+    report?.applied_at &&
+      report.rollback?.allowed &&
+      report.rollback.eligible_count > 0
+  );
+
   return (
     <div>
       <div className="page-header">
@@ -169,6 +236,15 @@ export default function BusinessImportPage() {
               ? "Draft import has been run for this file."
               : "Dry run only. No businesses have been created yet."}
           </p>
+          {report.rolled_back_at ? (
+            <p>
+              Rolled back {new Date(report.rolled_back_at).toLocaleString()}
+              {report.rollback.rolled_back_by_username
+                ? ` by ${report.rollback.rolled_back_by_username}`
+                : ""}
+              . Deleted {report.rollback.deleted_count}. Skipped {report.rollback.skipped_count}.
+            </p>
+          ) : null}
           <div className="bulk-actions">
             <button
               type="button"
@@ -177,7 +253,45 @@ export default function BusinessImportPage() {
             >
               Import as Draft
             </button>
+            {canRollback ? (
+              <button
+                type="button"
+                className="secondary"
+                disabled={rollingBack}
+                onClick={() => {
+                  setRollbackPhrase("");
+                  setConfirmRollback(true);
+                }}
+              >
+                Delete imported drafts
+              </button>
+            ) : null}
           </div>
+          {report.rolled_back_at && report.rollback.skipped.length > 0 ? (
+            <div>
+              <h3>Skipped on rollback</h3>
+              <div className="report-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Listing</th>
+                      <th>Source ID</th>
+                      <th>Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.rollback.skipped.map((row) => (
+                      <tr key={`skip-${row.listing_id}-${row.source_id}-${row.reason}`}>
+                        <td>{row.listing_id ?? "—"}</td>
+                        <td>{row.source_id || "—"}</td>
+                        <td>{row.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
           <div className="kpi-grid">
             {COUNTS.map((item) => (
               <div key={item.key} className="kpi-card">
@@ -257,6 +371,73 @@ export default function BusinessImportPage() {
               </button>
               <button type="button" disabled={importing} onClick={importDrafts}>
                 {importing ? "Importing…" : "Import as Draft"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {confirmRollback && report?.rollback ? (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="rollback-confirm-title">
+          <div className="modal-card">
+            <h2 id="rollback-confirm-title">Delete imported drafts</h2>
+            <p>
+              Batch {report.id}: {report.filename}
+            </p>
+            <p>
+              Eligible drafts: {report.rollback.eligible_count}. Protected businesses:{" "}
+              {report.rollback.protected_count}.
+            </p>
+            {report.rollback.eligible?.some(
+              (row) => row.verification === "Legacy batch ownership verified."
+            ) ? (
+              <div>
+                <p>Legacy batch ownership verified.</p>
+                <ul>
+                  {report.rollback.eligible
+                    .filter((row) => row.verification === "Legacy batch ownership verified.")
+                    .map((row) => (
+                      <li key={`legacy-${row.listing_id}`}>
+                        Listing {row.listing_id}
+                        {row.source_id ? ` (${row.source_id})` : ""}: {row.verification}
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            ) : null}
+            <p className="muted">This cannot be undone. Only drafts created by this batch are deleted.</p>
+            {report.rollback.skipped.length > 0 ? (
+              <ul>
+                {report.rollback.skipped.map((row) => (
+                  <li key={`modal-skip-${row.listing_id}-${row.source_id}-${row.reason}`}>
+                    Listing {row.listing_id ?? "unknown"}
+                    {row.source_id ? ` (${row.source_id})` : ""}: {row.reason}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <label className="form-field">
+              <span>Type {report.rollback.confirmation_phrase} to confirm</span>
+              <input
+                value={rollbackPhrase}
+                onChange={(event) => setRollbackPhrase(event.target.value)}
+                autoComplete="off"
+              />
+            </label>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={rollingBack}
+                onClick={() => setConfirmRollback(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={rollingBack || rollbackPhrase !== report.rollback.confirmation_phrase}
+                onClick={rollbackDrafts}
+              >
+                {rollingBack ? "Deleting…" : "Delete imported drafts"}
               </button>
             </div>
           </div>

@@ -308,9 +308,9 @@ def build_import_plan(rows: list[tuple[int, dict[str, str]]]) -> ImportPlan:
     )
 
 
-def apply_import_plan(plan: ImportPlan) -> int:
+def apply_import_plan(plan: ImportPlan) -> list[Listing]:
     if not plan.valid:
-        return 0
+        return []
     # Read-only identity check. A mismatch raises before any database write.
     user = resolve_unclaimed_user()
     try:
@@ -319,32 +319,35 @@ def apply_import_plan(plan: ImportPlan) -> int:
                 user = resolve_unclaimed_user()
             if user is None:
                 user = get_unclaimed_listing_user()
+            created: list[Listing] = []
             for record in plan.valid:
-                Listing.objects.create(
-                    user=user,
-                    owner=None,
-                    title=record.business_name,
-                    business_name=record.business_name,
-                    category=record.category,
-                    address=record.address,
-                    city=record.city,
-                    state=record.state,
-                    contact_info=record.email,
-                    phone=record.phone,
-                    website=record.website,
-                    instagram=record.instagram,
-                    description=record.description,
-                    latitude=record.latitude,
-                    longitude=record.longitude,
-                    status=Listing.Status.DRAFT,
-                    is_featured=False,
-                    is_sponsored=False,
-                    premium_status=Listing.PremiumStatus.NONE,
-                    verified_badge=False,
-                    import_source_id=stored_source_id(record),
-                    import_source_category=record.source_category,
+                created.append(
+                    Listing.objects.create(
+                        user=user,
+                        owner=None,
+                        title=record.business_name,
+                        business_name=record.business_name,
+                        category=record.category,
+                        address=record.address,
+                        city=record.city,
+                        state=record.state,
+                        contact_info=record.email,
+                        phone=record.phone,
+                        website=record.website,
+                        instagram=record.instagram,
+                        description=record.description,
+                        latitude=record.latitude,
+                        longitude=record.longitude,
+                        status=Listing.Status.DRAFT,
+                        is_featured=False,
+                        is_sponsored=False,
+                        premium_status=Listing.PremiumStatus.NONE,
+                        verified_badge=False,
+                        import_source_id=stored_source_id(record),
+                        import_source_category=record.source_category,
+                    )
                 )
-            return len(plan.valid)
+            return created
     except ImportAbort:
         raise
     except DatabaseError as exc:
