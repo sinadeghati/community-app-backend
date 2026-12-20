@@ -1,4 +1,3 @@
-from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework import status
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -9,6 +8,7 @@ from korook_admin.audit import log_admin_action
 from listings.models import Listing, ListingImage
 
 from .gallery_order import read_gallery_order, sort_listing_images, write_gallery_order
+from .image_edit import prepare_edited_file, read_original_file, replace_display_file, save_edited_image
 from .image_validation import validate_image_upload
 from .mixins import AdminAPIMixin
 from .serializers import ListingImageAdminSerializer
@@ -74,12 +74,29 @@ class AdminBusinessImageView(AdminAPIMixin, APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        image = ListingImage.objects.create(
-            listing=listing,
-            image=uploaded,
-            role=role,
-            uploaded_by=request.user,
-        )
+        original_upload = request.data.get("original") or None
+        if original_upload:
+            try:
+                optimized = prepare_edited_file(uploaded, role)
+                original = read_original_file(original_upload)
+            except ValidationError as exc:
+                return Response(exc.detail, status=status.HTTP_400_BAD_REQUEST)
+            image = ListingImage(
+                listing=listing,
+                role=role,
+                uploaded_by=request.user,
+            )
+            image.image.save(optimized.name, optimized, save=False)
+            image.original_image.save(original.name, original, save=False)
+            image.save()
+            listing.save(update_fields=["updated_at"])
+        else:
+            image = ListingImage.objects.create(
+                listing=listing,
+                image=uploaded,
+                role=role,
+                uploaded_by=request.user,
+            )
         if role in {ListingImage.Role.COVER, ListingImage.Role.LOGO}:
             _set_exclusive_role(image, role)
 
@@ -167,10 +184,10 @@ class AdminBusinessImageDetailView(AdminAPIMixin, APIView):
             except Exception as exc:
                 detail = getattr(exc, "detail", {"image": [str(exc)]})
                 return Response(detail, status=status.HTTP_400_BAD_REQUEST)
-            image.image.delete(save=False)
-            image.image = uploaded
-            image.uploaded_at = timezone.now()
-            image.save(update_fields=["image", "uploaded_at"])
+            try:
+                image = replace_display_file(image, uploaded)
+            except ValidationError as exc:
+                return Response(exc.detail, status=status.HTTP_400_BAD_REQUEST)
 
         if "role" in request.data:
             role = request.data.get("role")
@@ -199,6 +216,8 @@ class AdminBusinessImageDetailView(AdminAPIMixin, APIView):
         listing = image.listing
         image_id_value = image.id
         image.image.delete(save=False)
+        if image.original_image:
+            image.original_image.delete(save=False)
         image.delete()
 
         order = [item for item in read_gallery_order(listing) if item != image_id_value]
@@ -212,6 +231,36 @@ class AdminBusinessImageDetailView(AdminAPIMixin, APIView):
             summary=f"Deleted image {image_id_value} for {listing.title}",
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AdminBusinessImageEditView(AdminAPIMixin, APIView):
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, business_id, image_id):
+        image = _get_image(business_id, image_id)
+        if not image:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            image = save_edited_image(
+                image,
+                request.data.get("image"),
+                original_upload=request.data.get("original") or None,
+            )
+        except ValidationError as exc:
+            image.refresh_from_db()
+            return Response(exc.detail, status=status.HTTP_400_BAD_REQUEST)
+
+        log_admin_action(
+            actor=request.user,
+            action_type="business.image.edit",
+            object_type="listing_image",
+            object_id=image.id,
+            summary=f"Edited image {image.id} for listing {image.listing_id}",
+        )
+        return Response(
+            ListingImageAdminSerializer(image, context={"request": request}).data
+        )
 
 
 class AdminBusinessImageActionView(AdminAPIMixin, APIView):

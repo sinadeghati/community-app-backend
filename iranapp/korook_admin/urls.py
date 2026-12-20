@@ -6,6 +6,7 @@ from .csrf_views import AdminCsrfView
 from .business_image_views import (
     AdminBusinessImageActionView,
     AdminBusinessImageDetailView,
+    AdminBusinessImageEditView,
     AdminBusinessImageReorderView,
     AdminBusinessImageView,
 )
@@ -168,6 +169,11 @@ urlpatterns = [
         "businesses/<int:business_id>/images/reorder/",
         AdminBusinessImageReorderView.as_view(),
         name="admin-businesses-images-reorder",
+    ),
+    path(
+        "businesses/<int:business_id>/images/<int:image_id>/edit/",
+        AdminBusinessImageEditView.as_view(),
+        name="admin-businesses-images-edit",
     ),
     path(
         "businesses/<int:business_id>/images/<int:image_id>/",

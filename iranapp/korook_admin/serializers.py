@@ -167,6 +167,7 @@ class AdminUserReportSummarySerializer(serializers.ModelSerializer):
 class ListingImageAdminSerializer(serializers.ModelSerializer):
     image = serializers.SerializerMethodField()
     image_url = serializers.SerializerMethodField()
+    original_image_url = serializers.SerializerMethodField()
     filename = serializers.SerializerMethodField()
     file_size = serializers.SerializerMethodField()
 
@@ -176,6 +177,7 @@ class ListingImageAdminSerializer(serializers.ModelSerializer):
             "id",
             "image",
             "image_url",
+            "original_image_url",
             "filename",
             "file_size",
             "role",
@@ -192,11 +194,19 @@ class ListingImageAdminSerializer(serializers.ModelSerializer):
         return media_storage_name(obj.image)
 
     def get_image_url(self, obj):
-        from core.media_urls import absolute_media_url
+        from core.media_urls import versioned_media_url
 
         request = self.context.get("request")
         if obj.image and request:
-            return absolute_media_url(request, obj.image)
+            return versioned_media_url(request, obj.image, obj.uploaded_at)
+        return None
+
+    def get_original_image_url(self, obj):
+        from core.media_urls import versioned_media_url
+
+        request = self.context.get("request")
+        if obj.original_image and request:
+            return versioned_media_url(request, obj.original_image, obj.uploaded_at)
         return None
 
     def get_filename(self, obj):

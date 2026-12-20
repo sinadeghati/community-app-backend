@@ -1,15 +1,33 @@
 import { useEffect, useMemo, useState } from "react";
+import ImageEditorDialog from "./ImageEditorDialog";
 import { validateImageFile } from "./types";
 
 export type PendingBusinessMedia = {
   logo: File | null;
+  logoOriginal: File | null;
   cover: File | null;
+  coverOriginal: File | null;
   gallery: File[];
+  galleryOriginals: File[];
 };
 
 export function emptyPendingBusinessMedia(): PendingBusinessMedia {
-  return { logo: null, cover: null, gallery: [] };
+  return {
+    logo: null,
+    logoOriginal: null,
+    cover: null,
+    coverOriginal: null,
+    gallery: [],
+    galleryOriginals: [],
+  };
 }
+
+type DraftEditor = {
+  role: "logo" | "cover" | "gallery";
+  sourceUrl: string;
+  file: File;
+  galleryIndex?: number;
+};
 
 type PreviewEntry = {
   key: string;
@@ -27,6 +45,8 @@ type Props = {
 
 export default function BusinessCreateMediaSection({ media, onChange, error }: Props) {
   const [previewUrls, setPreviewUrls] = useState<PreviewEntry[]>([]);
+  const [draft, setDraft] = useState<DraftEditor | null>(null);
+  const [galleryError, setGalleryError] = useState("");
 
   const entries = useMemo(() => {
     const next: PreviewEntry[] = [];
@@ -59,38 +79,52 @@ export default function BusinessCreateMediaSection({ media, onChange, error }: P
     };
   }, [entries]);
 
-  const setFile = (role: "logo" | "cover", file: File | null) => {
-    onChange({ ...media, [role]: file });
-  };
-
-  const addGalleryFile = (file: File) => {
-    onChange({ ...media, gallery: [...media.gallery, file] });
-  };
-
   const removeGalleryFile = (index: number) => {
     onChange({
       ...media,
       gallery: media.gallery.filter((_, currentIndex) => currentIndex !== index),
+      galleryOriginals: media.galleryOriginals.filter((_, currentIndex) => currentIndex !== index),
     });
   };
 
-  const handlePick = (
+  const openDraft = (
     role: "logo" | "cover" | "gallery",
-    fileList: FileList | null,
-    onInvalid: (message: string) => void
+    file: File,
+    onInvalid: (message: string) => void,
+    galleryIndex?: number
   ) => {
-    const file = fileList?.[0];
-    if (!file) return;
     const validationError = validateImageFile(file);
     if (validationError) {
       onInvalid(validationError);
       return;
     }
-    if (role === "gallery") {
-      addGalleryFile(file);
-      return;
+    setDraft((current) => {
+      if (current) URL.revokeObjectURL(current.sourceUrl);
+      return { role, sourceUrl: URL.createObjectURL(file), file, galleryIndex };
+    });
+  };
+
+  const saveDraft = (edited: File) => {
+    if (!draft) return;
+    if (draft.role === "gallery") {
+      if (draft.galleryIndex == null) {
+        onChange({
+          ...media,
+          gallery: [...media.gallery, edited],
+          galleryOriginals: [...media.galleryOriginals, draft.file],
+        });
+      } else {
+        const gallery = [...media.gallery];
+        gallery[draft.galleryIndex] = edited;
+        onChange({ ...media, gallery });
+      }
+    } else if (draft.role === "logo") {
+      onChange({ ...media, logo: edited, logoOriginal: draft.file });
+    } else {
+      onChange({ ...media, cover: edited, coverOriginal: draft.file });
     }
-    setFile(role, file);
+    URL.revokeObjectURL(draft.sourceUrl);
+    setDraft(null);
   };
 
   const logoPreview = previewUrls.find((entry) => entry.role === "logo");
@@ -110,19 +144,35 @@ export default function BusinessCreateMediaSection({ media, onChange, error }: P
       <div className="media-role-grid">
         <PendingRoleCard
           title="Logo"
-          description="Circular brand mark shown on business detail."
+          description="Square logo on the business information card."
           previewUrl={logoPreview?.url}
           fileName={media.logo?.name}
-          onPick={(files, onInvalid) => handlePick("logo", files, onInvalid)}
-          onRemove={() => setFile("logo", null)}
+          onPick={(files, onInvalid) => {
+            const file = files?.[0];
+            if (file) openDraft("logo", file, onInvalid);
+          }}
+          onEdit={
+            media.logoOriginal
+              ? (onInvalid) => openDraft("logo", media.logoOriginal as File, onInvalid)
+              : undefined
+          }
+          onRemove={() => onChange({ ...media, logo: null, logoOriginal: null })}
         />
         <PendingRoleCard
           title="Cover image"
-          description="Hero image at the top of business detail."
+          description="Full-width header on the mobile business profile."
           previewUrl={coverPreview?.url}
           fileName={media.cover?.name}
-          onPick={(files, onInvalid) => handlePick("cover", files, onInvalid)}
-          onRemove={() => setFile("cover", null)}
+          onPick={(files, onInvalid) => {
+            const file = files?.[0];
+            if (file) openDraft("cover", file, onInvalid);
+          }}
+          onEdit={
+            media.coverOriginal
+              ? (onInvalid) => openDraft("cover", media.coverOriginal as File, onInvalid)
+              : undefined
+          }
+          onRemove={() => onChange({ ...media, cover: null, coverOriginal: null })}
         />
       </div>
 
@@ -140,20 +190,14 @@ export default function BusinessCreateMediaSection({ media, onChange, error }: P
               hidden
               onChange={(event) => {
                 const file = event.target.files?.[0];
-                if (file) {
-                  const validationError = validateImageFile(file);
-                  if (validationError) {
-                    event.currentTarget.setCustomValidity(validationError);
-                    event.currentTarget.reportValidity();
-                  } else {
-                    addGalleryFile(file);
-                  }
-                }
+                if (file) openDraft("gallery", file, setGalleryError);
                 event.currentTarget.value = "";
               }}
             />
           </label>
         </div>
+
+        {galleryError ? <p className="field-error">{galleryError}</p> : null}
 
         {media.gallery.length === 0 ? (
           <div className="media-empty">No gallery photos selected yet.</div>
@@ -194,6 +238,21 @@ export default function BusinessCreateMediaSection({ media, onChange, error }: P
           </div>
         )}
       </div>
+      {draft ? (
+        <ImageEditorDialog
+          role={draft.role}
+          sourceUrl={draft.sourceUrl}
+          fileName={draft.file.name}
+          businessName="New business"
+          onCancel={() => {
+            URL.revokeObjectURL(draft.sourceUrl);
+            setDraft(null);
+          }}
+          onSave={async (edited) => {
+            saveDraft(edited);
+          }}
+        />
+      ) : null}
     </section>
   );
 }
@@ -204,6 +263,7 @@ function PendingRoleCard({
   previewUrl,
   fileName,
   onPick,
+  onEdit,
   onRemove,
 }: {
   title: string;
@@ -211,6 +271,7 @@ function PendingRoleCard({
   previewUrl?: string;
   fileName?: string;
   onPick: (files: FileList | null, onInvalid: (message: string) => void) => void;
+  onEdit?: (onInvalid: (message: string) => void) => void;
   onRemove: () => void;
 }) {
   const [localError, setLocalError] = useState("");
@@ -228,6 +289,11 @@ function PendingRoleCard({
             <strong>{fileName}</strong>
           </div>
           <div className="row">
+            {onEdit ? (
+              <button type="button" onClick={() => onEdit(setLocalError)}>
+                Edit image
+              </button>
+            ) : null}
             <label className="button-link secondary">
               Replace
               <input

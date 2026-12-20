@@ -553,6 +553,8 @@ export default function BusinessDetailPage() {
 
       <BusinessMediaSection
         businessId={business.id}
+        businessName={business.title}
+        category={business.category}
         images={business.images}
         onChange={loadBusiness}
         onToast={showToast}

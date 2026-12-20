@@ -12,6 +12,7 @@ export type BusinessImage = {
   id: number;
   image: string;
   image_url: string | null;
+  original_image_url?: string | null;
   filename?: string;
   file_size?: number | null;
   role: "cover" | "logo" | "gallery";
@@ -23,6 +24,7 @@ export type BusinessImage = {
 
 export const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 export const ALLOWED_IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
+export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 export function validateImageFile(file: File): string | null {
   const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
@@ -31,6 +33,9 @@ export function validateImageFile(file: File): string | null {
     !ALLOWED_IMAGE_EXTENSIONS.includes(extension)
   ) {
     return "Unsupported format. Please upload PNG, JPEG, or WEBP.";
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    return "Image must be 8 MB or smaller.";
   }
   return null;
 }

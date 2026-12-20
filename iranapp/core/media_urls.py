@@ -28,6 +28,15 @@ def media_storage_name(file_or_name) -> str | None:
     return normalized
 
 
+def versioned_media_url(request, file_or_name, version) -> str | None:
+    url = absolute_media_url(request, file_or_name)
+    if not url or version is None:
+        return url
+    stamp = int(version.timestamp())
+    separator = "&" if "?" in url else "?"
+    return f"{url}{separator}v={stamp}"
+
+
 def absolute_media_url(request, file_or_name) -> str | None:
     name = media_storage_name(file_or_name)
     if not name:

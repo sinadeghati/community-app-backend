@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { ApiError, apiFetch, apiUpload, apiUploadPatch } from "../../api";
+import { ApiError, apiFetch, apiUpload } from "../../api";
+import ImageEditorDialog from "./ImageEditorDialog";
 import {
   formatFileSize,
   validateImageFile,
@@ -8,9 +9,19 @@ import {
 
 type Props = {
   businessId: number;
+  businessName: string;
+  category?: string;
   images: BusinessImage[];
   onChange: () => Promise<void>;
   onToast: (message: string, isError?: boolean) => void;
+};
+
+type EditorSession = {
+  role: BusinessImage["role"];
+  sourceUrl: string;
+  fileName: string;
+  originalFile: File | null;
+  imageId: number | null;
 };
 
 type PreviewState = {
@@ -30,6 +41,8 @@ function formatDate(value: string): string {
 
 export default function BusinessMediaSection({
   businessId,
+  businessName,
+  category,
   images,
   onChange,
   onToast,
@@ -40,6 +53,8 @@ export default function BusinessMediaSection({
   const [deleteTarget, setDeleteTarget] = useState<BusinessImage | null>(null);
   const [draggingId, setDraggingId] = useState<number | null>(null);
   const [galleryOrder, setGalleryOrder] = useState<number[]>([]);
+  const [editor, setEditor] = useState<EditorSession | null>(null);
+  const [editorSaving, setEditorSaving] = useState(false);
 
   const cover = imagesByRole(images, "cover")[0] ?? null;
   const logo = imagesByRole(images, "logo")[0] ?? null;
@@ -52,49 +67,75 @@ export default function BusinessMediaSection({
     );
   }, [images, galleryOrder]);
 
-  const uploadImage = async (file: File, role: BusinessImage["role"]) => {
-    const validationError = validateImageFile(file);
-    if (validationError) {
-      onToast(validationError, true);
-      return;
-    }
-    const formData = new FormData();
-    formData.append("image", file);
-    formData.append("role", role);
-    setUploadProgress(0);
-    try {
-      await apiUpload(`/admin/businesses/${businessId}/images/`, formData, setUploadProgress);
-      onToast(`${role === "gallery" ? "Gallery image" : role} uploaded.`);
-      await onChange();
-    } catch (error) {
-      onToast(error instanceof ApiError ? error.message : "Upload failed.", true);
-    } finally {
-      setUploadProgress(null);
-    }
+  const closeEditor = () => {
+    setEditor((current) => {
+      if (current?.originalFile) URL.revokeObjectURL(current.sourceUrl);
+      return null;
+    });
   };
 
-  const replaceImage = async (image: BusinessImage, file: File) => {
+  const openFile = (role: BusinessImage["role"], file: File, imageId: number | null = null) => {
     const validationError = validateImageFile(file);
     if (validationError) {
       onToast(validationError, true);
       return;
     }
+    setEditor((current) => {
+      if (current?.originalFile) URL.revokeObjectURL(current.sourceUrl);
+      return {
+        role: imageId ? images.find((item) => item.id === imageId)?.role || role : role,
+        sourceUrl: URL.createObjectURL(file),
+        fileName: file.name,
+        originalFile: file,
+        imageId,
+      };
+    });
+  };
+
+  const openExisting = (role: BusinessImage["role"], image: BusinessImage) => {
+    const sourceUrl = image.original_image_url || image.image_url;
+    if (!sourceUrl) {
+      onToast("This image has no file to edit.", true);
+      return;
+    }
+    setEditor((current) => {
+      if (current?.originalFile) URL.revokeObjectURL(current.sourceUrl);
+      return {
+        role,
+        sourceUrl,
+        fileName: image.filename || `Image ${image.id}`,
+        originalFile: null,
+        imageId: image.id,
+      };
+    });
+  };
+
+  const saveEditor = async (edited: File) => {
+    if (!editor) return;
     const formData = new FormData();
-    formData.append("image", file);
-    setBusyImageId(image.id);
+    formData.append("image", edited);
+    if (editor.originalFile) formData.append("original", editor.originalFile);
+    setEditorSaving(true);
     setUploadProgress(0);
     try {
-      await apiUploadPatch(
-        `/admin/businesses/${businessId}/images/${image.id}/`,
-        formData,
-        setUploadProgress
-      );
-      onToast("Image replaced.");
+      if (editor.imageId) {
+        await apiUpload(
+          `/admin/businesses/${businessId}/images/${editor.imageId}/edit/`,
+          formData,
+          setUploadProgress
+        );
+        onToast("Edited image saved.");
+      } else {
+        formData.append("role", editor.role);
+        await apiUpload(`/admin/businesses/${businessId}/images/`, formData, setUploadProgress);
+        onToast(`${editor.role === "gallery" ? "Gallery image" : editor.role} uploaded.`);
+      }
+      closeEditor();
       await onChange();
     } catch (error) {
-      onToast(error instanceof ApiError ? error.message : "Replace failed.", true);
+      onToast(error instanceof ApiError ? error.message : "Could not save the edited image.", true);
     } finally {
-      setBusyImageId(null);
+      setEditorSaving(false);
       setUploadProgress(null);
     }
   };
@@ -176,22 +217,24 @@ export default function BusinessMediaSection({
       <div className="media-role-grid">
         <RoleCard
           title="Cover image"
-          description="Primary hero image shown on listings."
+          description="Full-width header on the mobile business profile."
           image={cover}
           busy={busyImageId === cover?.id}
-          onUpload={(file) => uploadImage(file, "cover")}
-          onReplace={(file) => cover && replaceImage(cover, file)}
+          onUpload={(file) => openFile("cover", file)}
+          onReplace={(file) => cover && openFile("cover", file, cover.id)}
+          onEdit={() => cover && openExisting("cover", cover)}
           onDelete={() => cover && setDeleteTarget(cover)}
           onView={() => cover && setPreview({ image: cover })}
           onDownload={() => cover?.image_url && window.open(cover.image_url, "_blank")}
         />
         <RoleCard
           title="Logo"
-          description="Square brand mark or avatar."
+          description="Square logo on the business information card."
           image={logo}
           busy={busyImageId === logo?.id}
-          onUpload={(file) => uploadImage(file, "logo")}
-          onReplace={(file) => logo && replaceImage(logo, file)}
+          onUpload={(file) => openFile("logo", file)}
+          onReplace={(file) => logo && openFile("logo", file, logo.id)}
+          onEdit={() => logo && openExisting("logo", logo)}
           onDelete={() => logo && setDeleteTarget(logo)}
           onView={() => logo && setPreview({ image: logo })}
           onDownload={() => logo?.image_url && window.open(logo.image_url, "_blank")}
@@ -212,7 +255,7 @@ export default function BusinessMediaSection({
               hidden
               onChange={(event) => {
                 const file = event.target.files?.[0];
-                if (file) uploadImage(file, "gallery");
+                if (file) openFile("gallery", file);
                 event.currentTarget.value = "";
               }}
             />
@@ -244,6 +287,7 @@ export default function BusinessMediaSection({
                     <div className="image-placeholder">No preview</div>
                   )}
                   <div className="gallery-hover-actions">
+                    <button type="button" onClick={() => openExisting("gallery", image)}>Edit</button>
                     <button type="button" onClick={() => setPreview({ image })}>View</button>
                     <button type="button" onClick={() => setRole(image, "set-cover")}>Cover</button>
                     <button type="button" onClick={() => setRole(image, "set-logo")}>Logo</button>
@@ -263,7 +307,7 @@ export default function BusinessMediaSection({
                     hidden
                     onChange={(event) => {
                       const file = event.target.files?.[0];
-                      if (file) replaceImage(image, file);
+                      if (file) openFile("gallery", file, image.id);
                       event.currentTarget.value = "";
                     }}
                   />
@@ -315,6 +359,21 @@ export default function BusinessMediaSection({
         </div>
       ) : null}
 
+      {editor ? (
+        <ImageEditorDialog
+          role={editor.role}
+          sourceUrl={editor.sourceUrl}
+          fileName={editor.fileName}
+          businessName={businessName}
+          category={category}
+          coverUrl={cover?.image_url}
+          logoUrl={logo?.image_url}
+          saving={editorSaving}
+          onCancel={closeEditor}
+          onSave={saveEditor}
+        />
+      ) : null}
+
       {deleteTarget ? (
         <div className="modal-backdrop">
           <div className="modal-card" role="dialog" aria-modal="true">
@@ -344,6 +403,7 @@ function RoleCard({
   busy,
   onUpload,
   onReplace,
+  onEdit,
   onDelete,
   onView,
   onDownload,
@@ -354,6 +414,7 @@ function RoleCard({
   busy?: boolean;
   onUpload: (file: File) => void;
   onReplace: (file: File) => void;
+  onEdit: () => void;
   onDelete: () => void;
   onView: () => void;
   onDownload: () => void;
@@ -377,6 +438,7 @@ function RoleCard({
             <span>{formatDate(image.uploaded_at)}</span>
           </div>
           <div className="row">
+            <button type="button" onClick={onEdit} disabled={busy}>Edit image</button>
             <button type="button" onClick={onView} disabled={busy}>View</button>
             <button type="button" className="secondary" onClick={onDownload} disabled={busy}>Download</button>
             <label className="button-link secondary">

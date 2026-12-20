@@ -8,6 +8,7 @@ ALLOWED_IMAGE_CONTENT_TYPES = {
     "image/webp",
 }
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
 
 def validate_image_upload(uploaded_file):
@@ -26,5 +27,9 @@ def validate_image_upload(uploaded_file):
                 ]
             }
         )
+
+    size = getattr(uploaded_file, "size", None)
+    if size is not None and size > MAX_IMAGE_BYTES:
+        raise ValidationError({"image": ["Image must be 8 MB or smaller."]})
 
     return uploaded_file

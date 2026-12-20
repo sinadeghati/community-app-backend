@@ -18,11 +18,11 @@ class ListingImageSerializer(serializers.ModelSerializer):
         fields = ["id", "image", "image_url", "role", "uploaded_at"]
 
     def get_image_url(self, obj):
-        from core.media_urls import absolute_media_url
+        from core.media_urls import versioned_media_url
 
         request = self.context.get("request")
         if obj.image and request:
-            return absolute_media_url(request, obj.image)
+            return versioned_media_url(request, obj.image, obj.uploaded_at)
         return None
 
 
@@ -178,7 +178,7 @@ class ListingSerializer(serializers.ModelSerializer):
         return ListingImageSerializer(qs, many=True, context=self.context).data
 
     def _image_url_for_role(self, obj, role):
-        from core.media_urls import absolute_media_url
+        from core.media_urls import versioned_media_url
 
         request = self.context.get("request")
         image = (
@@ -187,7 +187,7 @@ class ListingSerializer(serializers.ModelSerializer):
             .first()
         )
         if image and image.image and request:
-            return absolute_media_url(request, image.image)
+            return versioned_media_url(request, image.image, image.uploaded_at or obj.updated_at)
         return None
 
     def get_cover_image(self, obj):
