@@ -34,6 +34,36 @@ _STREET_SUFFIXES = {
     "highway": "hwy",
     "hwy": "hwy",
 }
+_DIRECTIONS = {
+    "north": "n",
+    "n": "n",
+    "south": "s",
+    "s": "s",
+    "east": "e",
+    "e": "e",
+    "west": "w",
+    "w": "w",
+}
+# Coastal San Diego imports say "S Hwy 101". Nominatim names that road
+# "South Coast Highway" and does not repeat the route number.
+_STREET_ALIASES = {
+    "s hwy 101": "south coast hwy",
+    "hwy 101": "south coast hwy",
+    "s coast hwy": "south coast hwy",
+    "coast hwy": "south coast hwy",
+    "pacific coast hwy": "south coast hwy",
+    "pch": "south coast hwy",
+}
+_ORDINAL_FLOOR = re.compile(r"(?:,\s*|\s+)\d+(?:st|nd|rd|th)\s+floor\b", re.IGNORECASE)
+_DESIGNATOR = re.compile(
+    r"(?:,\s*|\s+)(?P<label>suite|unit|floor|studio)\.?"
+    r"(?:\s+#?\s*(?P<ident>[a-z0-9-]+(?:\s+[a-z])?))?"
+    r"(?=\s*(?:,|$))",
+    re.IGNORECASE,
+)
+_TRAILING_MIXED_UNIT = re.compile(
+    r"\s+(?=[A-Za-z0-9-]*[A-Za-z])(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]+$"
+)
 _CITY_LEVEL_TYPES = {
     "city",
     "town",
@@ -58,6 +88,7 @@ class LocationCandidate:
     matched_address: str
     latitude: float | None
     longitude: float | None
+    matched_zip: str = ""
 
 
 _ZIP_TOKEN = re.compile(r"\b(\d{5})(?:-\d{4})?\b")
@@ -92,16 +123,66 @@ def extract_zip(address: str) -> str:
     return ""
 
 
+def address_with_retrieved_zip(address: str, matched_zip: str) -> str:
+    """Append a verified ZIP without removing suite, unit, floor, or studio text."""
+    if not re.fullmatch(r"\d{5}", matched_zip or ""):
+        return address
+    if extract_zip(address or ""):
+        return address
+    trimmed = (address or "").rstrip().rstrip(",")
+    if not trimmed:
+        return address
+    return f"{trimmed}, {matched_zip}"
+
+
 def _tokens(value: str) -> list[str]:
     parts = re.findall(r"[a-z0-9]+", (value or "").casefold())
-    return [_STREET_SUFFIXES.get(part, part) for part in parts]
+    normalized = []
+    for part in parts:
+        if part in _DIRECTIONS:
+            normalized.append(_DIRECTIONS[part])
+        else:
+            normalized.append(_STREET_SUFFIXES.get(part, part))
+    return normalized
+
+
+def _strip_designator(match: re.Match) -> str:
+    ident = match.group("ident") or ""
+    tokens = _tokens(ident)
+    has_digit = any(character.isdigit() for character in ident)
+    if ident and not has_digit and any(token in _STREET_SUFFIXES or token in _DIRECTIONS for token in tokens):
+        return match.group(0)
+    return ""
+
+
+def geocode_street(street: str) -> str:
+    """Remove suite, unit, floor, and studio details from a geocoding query.
+
+    The stored business address is not modified. A street whose name is
+    "Studio Street" stays intact because that word is the street, not a unit.
+    """
+    text = street or ""
+    text = _ORDINAL_FLOOR.sub("", text)
+    previous = None
+    while previous != text:
+        previous = text
+        text = _DESIGNATOR.sub(_strip_designator, text)
+    tokens = _tokens(text)
+    if any(token in _STREET_SUFFIXES for token in tokens[:-1]):
+        text = _TRAILING_MIXED_UNIT.sub("", text)
+    return re.sub(r"\s{2,}", " ", text).strip(" ,")
+
+
+def _canonical_street(tokens: list[str]) -> str:
+    text = " ".join(tokens)
+    return _STREET_ALIASES.get(text, text)
 
 
 def _street_name(address: str) -> str:
-    street = (address or "").split(",")[0]
+    street = geocode_street((address or "").split(",")[0])
     street = re.sub(r"^\s*\d+\s*", "", street)
     street = re.sub(r"\b\d{5}(?:-\d{4})?\b", "", street)
-    return " ".join(_tokens(street))
+    return _canonical_street(_tokens(street))
 
 
 def _street_number(address: str) -> str:
@@ -147,6 +228,21 @@ def _locality_names(address: dict) -> set[str]:
     return names
 
 
+def _city_matches(city: str, details: dict) -> bool:
+    stored = city.strip().casefold()
+    if not stored:
+        return False
+    names = _locality_names(details)
+    if stored in names:
+        return True
+    # "La Jolla" is the stored city when Nominatim returns "La Jolla Village".
+    # A one-word fragment such as "Jolla" or "San" does not qualify.
+    if " " not in stored:
+        return False
+    prefix = stored + " "
+    return any(name.startswith(prefix) for name in names)
+
+
 def _is_placeholder(latitude: float, longitude: float) -> bool:
     return (
         abs(latitude - SAN_DIEGO_PLACEHOLDER[0]) < PLACEHOLDER_EPSILON
@@ -189,12 +285,13 @@ def _evaluate_one(address: str, city: str, state: str, result: dict) -> Location
         problems.append("street number")
 
     stored_street = _street_name(address)
-    result_street = " ".join(_tokens(str(details.get("road") or details.get("pedestrian") or "")))
+    result_street = _canonical_street(
+        _tokens(str(details.get("road") or details.get("pedestrian") or ""))
+    )
     if not stored_street or stored_street != result_street:
         problems.append("street name")
 
-    stored_city = city.strip().casefold()
-    if not stored_city or stored_city not in _locality_names(details):
+    if not _city_matches(city, details):
         problems.append("city")
 
     result_state = _state_code(str(details.get("ISO3166-2-lvl4") or details.get("state") or ""))
@@ -202,13 +299,19 @@ def _evaluate_one(address: str, city: str, state: str, result: dict) -> Location
         problems.append("state")
 
     stored_zip = extract_zip(address)
-    result_zip = str(details.get("postcode") or "")[:5]
-    zip_note = ""
+    result_zip = ""
+    postcode = str(details.get("postcode") or "")
+    postcode_match = re.match(r"(\d{5})", postcode)
+    if postcode_match:
+        result_zip = postcode_match.group(1)
+    matched_zip = ""
     if stored_zip:
         if result_zip != stored_zip:
             problems.append("ZIP")
-    else:
-        zip_note = " ZIP was not on the stored address, so it was not checked."
+        else:
+            matched_zip = result_zip
+    elif result_zip:
+        matched_zip = result_zip
 
     if _is_city_level(result) and (not result_number or "street number" in problems):
         return LocationCandidate(
@@ -221,17 +324,32 @@ def _evaluate_one(address: str, city: str, state: str, result: dict) -> Location
     if problems:
         return LocationCandidate(
             False,
-            "Not accepted because the " + ", ".join(problems) + " did not match." + zip_note,
+            "Not accepted because the " + ", ".join(problems) + " did not match.",
             matched,
             latitude,
             longitude,
         )
+    if not (-90.0 <= latitude <= 90.0 and -180.0 <= longitude <= 180.0):
+        return LocationCandidate(
+            False,
+            "The geocoder coordinates are not a valid location.",
+            matched,
+            latitude,
+            longitude,
+        )
+    if stored_zip:
+        warning = ""
+    elif matched_zip:
+        warning = f"ZIP {matched_zip} was retrieved from the verified address match."
+    else:
+        warning = "ZIP was not on the stored address, so it was not checked."
     return LocationCandidate(
         True,
-        zip_note.strip(),
+        warning,
         matched,
         latitude,
         longitude,
+        matched_zip,
     )
 
 

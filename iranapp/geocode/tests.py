@@ -312,6 +312,63 @@ class NominatimClientTests(TestCase):
         self.assertEqual(mock_urlopen.call_count, 2)
         self.assertEqual(GeocodeResultCache.objects.count(), 1)
 
+    @override_settings(
+        GEOCODE_UPSTREAM_MIN_INTERVAL_SECONDS=0,
+        GEOCODE_CACHE_SECONDS=3600,
+        GEOCODE_RATE_LIMIT_PER_MINUTE=2,
+    )
+    @patch("geocode.nominatim.urllib.request.urlopen")
+    def test_stale_negative_cache_does_not_block_corrected_street(self, mock_urlopen):
+        from geocode.location_preview import preview_address
+        from geocode.nominatim import _cache_key, _write_result_cache, normalize_query_params, search_nominatim
+
+        stale_params = normalize_query_params(
+            {
+                "street": "315 S Hwy 101 Suite 107",
+                "city": "Solana Beach",
+                "state": "CA",
+                "countrycodes": "us",
+                "limit": "5",
+                "addressdetails": "1",
+                "format": "json",
+            }
+        )
+        _write_result_cache(_cache_key(stale_params), [])
+        mock_response = mock_urlopen.return_value.__enter__.return_value
+        mock_response.getcode.return_value = 200
+        mock_response.read.return_value = (
+            b'[{"display_name":"315, South Coast Highway, Solana Beach, California, 92075, United States",'
+            b'"lat":"32.9884380","lon":"-117.2715590","class":"place","addresstype":"place",'
+            b'"address":{"house_number":"315","road":"South Coast Highway","city":"Solana Beach",'
+            b'"state":"California","ISO3166-2-lvl4":"US-CA","postcode":"92075"}}]'
+        )
+
+        first = preview_address(
+            address="315 S Hwy 101 Suite 107",
+            city="Solana Beach",
+            state="CA",
+            client_ip="203.0.113.10",
+        )
+        second = preview_address(
+            address="315 S Hwy 101 Suite 107",
+            city="Solana Beach",
+            state="CA",
+            client_ip="203.0.113.10",
+        )
+
+        self.assertTrue(first["acceptable"])
+        self.assertEqual(first["matched_zip"], "92075")
+        self.assertEqual(second["latitude"], first["latitude"])
+        self.assertEqual(mock_urlopen.call_count, 1)
+        requested = mock_urlopen.call_args.args[0].full_url
+        self.assertIn("street=315+S+Hwy+101", requested)
+        self.assertNotIn("Suite", requested)
+        self.assertEqual(search_nominatim(stale_params, client_ip="203.0.113.11"), [])
+        self.assertEqual(mock_urlopen.call_count, 1)
+        with self.assertRaises(GeocodeRateLimitError):
+            search_nominatim({"q": "another address"}, client_ip="203.0.113.10")
+        self.assertEqual(mock_urlopen.call_count, 1)
+
     @override_settings(GEOCODE_UPSTREAM_MIN_INTERVAL_SECONDS=0)
     @patch("geocode.nominatim.urllib.request.urlopen")
     def test_city_state_lookup_is_one_upstream_request(self, mock_urlopen):

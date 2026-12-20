@@ -352,7 +352,7 @@ export default function LocationPreviewSection({ batchId }: { batchId: number })
       await loadCandidates().catch(() => undefined);
       if (!stopped) {
         setMessage(
-          `Approved ${approved}. ${failed} could not be approved. Saved coordinates stay on drafts, and businesses stay unpublished.`
+          `Approved ${approved}. ${failed} could not be approved. Saved coordinates stay on drafts, retrieved ZIP codes are added to the original address, and businesses stay unpublished.`
         );
       }
     }
@@ -374,9 +374,11 @@ export default function LocationPreviewSection({ batchId }: { batchId: number })
       <h2>Preview locations</h2>
       <p className="muted">
         Check up to 10 imported drafts at a time. Each address is sent once through the shared
-        location limit. Approving a match saves coordinates on the draft. Businesses stay
-        unpublished, and drafts that already have coordinates are left unchanged. Location
-        matches are from OpenStreetMap via Nominatim.
+        location limit. Suite, unit, floor, and studio details are left out of the search and
+        kept on the business. Approving a match saves coordinates on the draft and can add a
+        missing ZIP from the verified match. Businesses stay unpublished, and drafts that
+        already have coordinates are left unchanged. Location matches are from OpenStreetMap
+        via Nominatim.
       </p>
       <StatusBanner error={error} message={message} />
       {progress ? <p>{progress}</p> : null}

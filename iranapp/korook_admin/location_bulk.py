@@ -11,7 +11,7 @@ import re
 from django.core.cache import cache
 from django.db import connection, transaction
 
-from geocode.location_match import extract_zip
+from geocode.location_match import address_with_retrieved_zip, extract_zip
 from geocode.location_preview import preview_address
 from geocode.nominatim import GeocodeRateLimitError, GeocodeUpstreamError
 from geocode.providers import get_geocode_provider
@@ -248,9 +248,15 @@ def preview_one(listing, client_ip: str) -> dict:
         logger.exception("Location preview failed for listing %s", listing.id)
         return _provider_error(listing, "The location provider could not be reached.")
     checked, status_text = zip_status(listing)
+    matched_zip = preview.get("matched_zip") or ""
     if not preview["acceptable"]:
         outcome = "rejected"
         detail = preview["warning"] or "This location is not an acceptable match."
+    elif not checked and matched_zip:
+        outcome = "validated"
+        detail = ""
+        checked = True
+        status_text = f"ZIP {matched_zip} retrieved from the verified match"
     elif not checked:
         outcome = "missing_zip"
         detail = ""
@@ -346,15 +352,6 @@ def approve_one(listing, payload, client_ip: str, actor) -> dict:
             outcome="stale",
             detail="The address changed. Preview the location again before approving.",
         )
-    checked, status_text = zip_status(listing)
-    if not checked and payload.get("acknowledge_unchecked_zip") is not True:
-        return result_item(
-            listing,
-            outcome="acknowledgment_required",
-            detail="Confirm that the ZIP code was not checked before approving this location.",
-            zip_checked=False,
-            zip_status=status_text,
-        )
     before = _listing_snapshot(listing)
     try:
         preview = preview_address(
@@ -370,6 +367,8 @@ def approve_one(listing, payload, client_ip: str, actor) -> dict:
     except Exception:
         logger.exception("Location approval preview failed for listing %s", listing.id)
         return _provider_error(listing, "The location provider could not be reached.")
+    checked, status_text = zip_status(listing)
+    matched_zip = preview.get("matched_zip") or ""
     if not preview["acceptable"]:
         return result_item(
             listing,
@@ -379,6 +378,19 @@ def approve_one(listing, payload, client_ip: str, actor) -> dict:
             latitude=preview["latitude"],
             longitude=preview["longitude"],
             warning=preview["warning"] or "",
+            provider=preview.get("provider") or "",
+        )
+    if not checked and not matched_zip and payload.get("acknowledge_unchecked_zip") is not True:
+        return result_item(
+            listing,
+            outcome="acknowledgment_required",
+            detail="Confirm that the ZIP code was not checked before approving this location.",
+            matched_address=preview["matched_address"] or "",
+            latitude=preview["latitude"],
+            longitude=preview["longitude"],
+            warning=preview["warning"] or "",
+            zip_checked=False,
+            zip_status=status_text,
             provider=preview.get("provider") or "",
         )
     if not _same_coordinate(payload.get("latitude"), preview["latitude"]) or not _same_coordinate(
@@ -408,21 +420,27 @@ def approve_one(listing, payload, client_ip: str, actor) -> dict:
                 outcome="stale",
                 detail="The listing changed. Preview the location again before approving.",
             )
+        updated_address = address_with_retrieved_zip(locked.address, matched_zip if not checked else "")
         locked.latitude = preview["latitude"]
         locked.longitude = preview["longitude"]
-        locked.save(update_fields=["latitude", "longitude", "updated_at"])
+        update_fields = ["latitude", "longitude", "updated_at"]
+        if updated_address != locked.address:
+            locked.address = updated_address
+            update_fields.append("address")
+        locked.save(update_fields=update_fields)
         locked.refresh_from_db()
         if (
-            locked.address != before[0]
+            locked.address != updated_address
             or locked.city != before[1]
             or locked.state != before[2]
             or locked.status != before[3]
             or locked.category != before[6]
             or locked.import_source_category != before[7]
         ):
+            locked.address = before[0]
             locked.latitude = before[4]
             locked.longitude = before[5]
-            locked.save(update_fields=["latitude", "longitude", "updated_at"])
+            locked.save(update_fields=["address", "latitude", "longitude", "updated_at"])
             return result_item(
                 locked,
                 outcome="rejected",

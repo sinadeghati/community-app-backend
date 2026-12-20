@@ -33,6 +33,7 @@ type LocationPreview = {
   longitude: number | null;
   acceptable: boolean;
   warning: string;
+  matched_zip?: string;
   provider: string;
   has_existing_coordinates: boolean;
 };
@@ -281,7 +282,7 @@ export default function BusinessDetailPage() {
     setApprovingLocation(true);
     setError("");
     try {
-      const saved = await apiFetch<{ latitude: number; longitude: number }>(
+      const saved = await apiFetch<{ latitude: number; longitude: number; address?: string }>(
         `/admin/businesses/${business.id}/location-approval/`,
         {
           method: "POST",
@@ -295,6 +296,7 @@ export default function BusinessDetailPage() {
       const wasClean = lastSavedSnapshot === businessFormMainSnapshot(form);
       const next = {
         ...form,
+        address: saved.address || form.address,
         latitude: String(saved.latitude),
         longitude: String(saved.longitude),
       };
@@ -307,7 +309,11 @@ export default function BusinessDetailPage() {
       );
       setConfirmLocation(false);
       setLocationPreview(null);
-      setMessage("Approved coordinates saved. The address was not changed.");
+      setMessage(
+        saved.address && saved.address !== form.address
+          ? "Approved coordinates saved on this draft. The missing ZIP from the verified match was added, and the original street address was kept."
+          : "Approved coordinates saved. The address was not changed."
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setConfirmLocation(false);
@@ -452,7 +458,12 @@ export default function BusinessDetailPage() {
                         ? `${locationPreview.latitude}, ${locationPreview.longitude}`
                         : "None"}
                     </p>
-                    {locationPreview.warning ? <p className="error">{locationPreview.warning}</p> : null}
+                    {locationPreview.matched_zip ? (
+                      <p>ZIP from the verified match: {locationPreview.matched_zip}</p>
+                    ) : null}
+                    {locationPreview.warning ? (
+                      <p className={locationPreview.acceptable ? undefined : "error"}>{locationPreview.warning}</p>
+                    ) : null}
                     {locationPreview.acceptable ? (
                       <button type="button" onClick={() => setConfirmLocation(true)} disabled={approvingLocation}>
                         Approve Location
@@ -595,7 +606,10 @@ export default function BusinessDetailPage() {
             <h3>Approve location?</h3>
             <p>
               Save {locationPreview.latitude}, {locationPreview.longitude} for <strong>{displayName}</strong>.
-              The address and source category stay unchanged.
+              The business stays a draft.
+              {locationPreview.matched_zip
+                ? " The missing ZIP from the verified match will be added. Suite, unit, floor, and studio details stay on the address."
+                : " The address and source category stay unchanged."}
             </p>
             {locationPreview.has_existing_coordinates ? (
               <p>This replaces the coordinates already stored for this draft.</p>

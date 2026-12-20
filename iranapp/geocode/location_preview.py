@@ -1,6 +1,6 @@
 """Staff preview of a precise location. Preview does not save the business."""
 
-from geocode.location_match import choose_location_candidate, extract_zip
+from geocode.location_match import choose_location_candidate, extract_zip, geocode_street
 from geocode.providers import get_geocode_provider
 
 
@@ -20,7 +20,7 @@ def preview_address(
     stored_address = ", ".join(
         part.strip() for part in (address, city, state) if part and part.strip()
     )
-    street = (address or "").split(",")[0].strip()
+    street = geocode_street((address or "").split(",")[0])
     params = {
         "street": street,
         "city": city.strip(),
@@ -43,5 +43,6 @@ def preview_address(
         "longitude": candidate.longitude,
         "acceptable": candidate.acceptable,
         "warning": candidate.warning,
+        "matched_zip": candidate.matched_zip,
         "provider": provider.name,
     }

@@ -5,6 +5,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from geocode.location_match import address_with_retrieved_zip
 from geocode.location_preview import preview_address
 from geocode.nominatim import GeocodeRateLimitError, GeocodeUpstreamError
 from listings.models import Listing
@@ -110,15 +111,22 @@ class AdminBusinessLocationApprovalView(AdminAPIMixin, APIView):
         state = listing.state
         source_category = listing.import_source_category
         category = listing.category
+        status_before = listing.status
+        updated_address = address_with_retrieved_zip(address, preview.get("matched_zip") or "")
         with transaction.atomic():
             listing.latitude = preview["latitude"]
             listing.longitude = preview["longitude"]
-            listing.save(update_fields=["latitude", "longitude", "updated_at"])
+            update_fields = ["latitude", "longitude", "updated_at"]
+            if updated_address != listing.address:
+                listing.address = updated_address
+                update_fields.append("address")
+            listing.save(update_fields=update_fields)
         listing.refresh_from_db()
         if (
-            listing.address != address
+            listing.address != updated_address
             or listing.city != city
             or listing.state != state
+            or listing.status != status_before
             or listing.import_source_category != source_category
             or listing.category != category
         ):

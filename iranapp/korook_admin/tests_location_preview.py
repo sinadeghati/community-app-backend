@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
 
-from geocode.location_match import choose_location_candidate, extract_zip
+from geocode.location_match import choose_location_candidate, extract_zip, geocode_street
 from listings.models import Listing
 
 
@@ -305,6 +305,198 @@ class LocationPreviewTests(TestCase):
             response = self.client.post(f"/api/admin/businesses/{self.listing.id}/location-preview/")
         self.assertEqual(response.status_code, 400)
         search.assert_not_called()
+
+    def test_imported_unit_addresses_match_without_changing_the_stored_address(self):
+        cases = [
+            (
+                "315 S Hwy 101 Suite 107",
+                "Solana Beach",
+                {
+                    "display_name": "315, South Coast Highway, Solana Beach, California, 92075, United States",
+                    "lat": "32.9884380",
+                    "lon": "-117.2715590",
+                    "class": "place",
+                    "addresstype": "place",
+                    "address": {
+                        "house_number": "315",
+                        "road": "South Coast Highway",
+                        "city": "Solana Beach",
+                        "state": "California",
+                        "ISO3166-2-lvl4": "US-CA",
+                        "postcode": "92075",
+                    },
+                },
+                "315 S Hwy 101",
+                "92075",
+            ),
+            (
+                "5550 Carmel Mountain Rd Unit 107",
+                "San Diego",
+                {
+                    "display_name": "5550, Carmel Mountain Road, San Diego, California, 92130, United States",
+                    "lat": "32.9289270",
+                    "lon": "-117.1974978",
+                    "class": "building",
+                    "addresstype": "building",
+                    "address": {
+                        "house_number": "5550",
+                        "road": "Carmel Mountain Road",
+                        "city": "San Diego",
+                        "state": "California",
+                        "ISO3166-2-lvl4": "US-CA",
+                        "postcode": "92130",
+                    },
+                },
+                "5550 Carmel Mountain Rd",
+                "92130",
+            ),
+            (
+                "12750 Carmel Country Rd A101 Studio CV-05",
+                "San Diego",
+                {
+                    "display_name": "12750, Carmel Country Road, San Diego, California, 92130, United States",
+                    "lat": "32.9535246",
+                    "lon": "-117.2299844",
+                    "class": "amenity",
+                    "addresstype": "amenity",
+                    "address": {
+                        "house_number": "12750",
+                        "road": "Carmel Country Road",
+                        "city": "San Diego",
+                        "state": "California",
+                        "ISO3166-2-lvl4": "US-CA",
+                        "postcode": "92130",
+                    },
+                },
+                "12750 Carmel Country Rd",
+                "92130",
+            ),
+            (
+                "16950 Via Tazon 1st Floor",
+                "San Diego",
+                {
+                    "display_name": "16950, Via Tazon, San Diego, California, 92127, United States",
+                    "lat": "33.0222369",
+                    "lon": "-117.0861060",
+                    "class": "amenity",
+                    "addresstype": "amenity",
+                    "address": {
+                        "house_number": "16950",
+                        "road": "Via Tazon",
+                        "city": "San Diego",
+                        "state": "California",
+                        "ISO3166-2-lvl4": "US-CA",
+                        "postcode": "92127",
+                    },
+                },
+                "16950 Via Tazon",
+                "92127",
+            ),
+            (
+                "10243 Genetic Center Dr Floor 3",
+                "San Diego",
+                {
+                    "display_name": "10243, Genetic Center Drive, San Diego, California, 92121, United States",
+                    "lat": "32.9063808",
+                    "lon": "-117.1807742",
+                    "class": "amenity",
+                    "addresstype": "amenity",
+                    "address": {
+                        "house_number": "10243",
+                        "road": "Genetic Center Drive",
+                        "city": "San Diego",
+                        "state": "California",
+                        "ISO3166-2-lvl4": "US-CA",
+                        "postcode": "92121",
+                    },
+                },
+                "10243 Genetic Center Dr",
+                "92121",
+            ),
+            (
+                "454 13th St Suite 102 C",
+                "San Diego",
+                {
+                    "display_name": "454, 13th Street, San Diego, California, 92101, United States",
+                    "lat": "32.7101085",
+                    "lon": "-117.1531334",
+                    "class": "building",
+                    "addresstype": "building",
+                    "address": {
+                        "house_number": "454",
+                        "road": "13th Street",
+                        "city": "San Diego",
+                        "state": "California",
+                        "ISO3166-2-lvl4": "US-CA",
+                        "postcode": "92101",
+                    },
+                },
+                "454 13th St",
+                "92101",
+            ),
+            (
+                "3251 Holiday Ct Suite 204",
+                "La Jolla",
+                {
+                    "display_name": "3251, Holiday Court, La Jolla Village, San Diego, California, 92037, United States",
+                    "lat": "32.8699762",
+                    "lon": "-117.2327646",
+                    "class": "shop",
+                    "addresstype": "shop",
+                    "address": {
+                        "house_number": "3251",
+                        "road": "Holiday Court",
+                        "quarter": "La Jolla Village",
+                        "suburb": "University City",
+                        "city": "San Diego",
+                        "state": "California",
+                        "ISO3166-2-lvl4": "US-CA",
+                        "postcode": "92037",
+                    },
+                },
+                "3251 Holiday Ct",
+                "92037",
+            ),
+        ]
+        self.assertEqual(geocode_street("100 Studio Street"), "100 Studio Street")
+        for address, city, result, expected_street, expected_zip in cases:
+            with self.subTest(address=address):
+                listing = Listing.objects.create(
+                    user=self.staff,
+                    title=address,
+                    business_name=address,
+                    address=address,
+                    city=city,
+                    state="CA",
+                    contact_info="imported@example.com",
+                    category="Services",
+                    status=Listing.Status.DRAFT,
+                )
+                with patch("geocode.location_preview.search_nominatim", return_value=[result]) as search:
+                    preview = self.client.post(f"/api/admin/businesses/{listing.id}/location-preview/")
+                    self.assertEqual(search.call_args.args[0]["street"], expected_street)
+                    self.assertNotIn("Suite", search.call_args.args[0]["street"])
+                    self.assertNotIn("Unit", search.call_args.args[0]["street"])
+                    self.assertNotIn("Floor", search.call_args.args[0]["street"])
+                    self.assertNotIn("Studio", search.call_args.args[0]["street"])
+                    self.assertEqual(preview.status_code, 200)
+                    self.assertTrue(preview.json()["acceptable"], preview.json()["warning"])
+                    self.assertEqual(preview.json()["matched_zip"], expected_zip)
+                    listing.refresh_from_db()
+                    self.assertEqual(listing.address, address)
+                    self.assertIsNone(listing.latitude)
+                    self.assertEqual(listing.status, Listing.Status.DRAFT)
+                    saved = self.client.post(
+                        f"/api/admin/businesses/{listing.id}/location-approval/",
+                        {"latitude": float(result["lat"]), "longitude": float(result["lon"])},
+                        content_type="application/json",
+                    )
+                self.assertEqual(saved.status_code, 200, saved.content)
+                listing.refresh_from_db()
+                self.assertEqual(listing.address, f"{address}, {expected_zip}")
+                self.assertEqual(listing.status, Listing.Status.DRAFT)
+                self.assertAlmostEqual(listing.latitude, float(result["lat"]))
+                self.assertAlmostEqual(listing.longitude, float(result["lon"]))
 
     def test_non_staff_cannot_preview(self):
         outsider = Client(enforce_csrf_checks=False)

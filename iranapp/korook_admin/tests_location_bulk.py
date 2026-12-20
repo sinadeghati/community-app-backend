@@ -350,7 +350,7 @@ class BulkLocationTests(TestCase):
         self.assertEqual(by_id[self.listing.id]["outcome"], "approved")
         self.assertEqual(by_id[saved.id]["outcome"], "skipped")
         self.assertEqual(by_id[missing_zip.id]["outcome"], "acknowledgment_required")
-        self.assertEqual(search.call_count, 1)
+        self.assertEqual(search.call_count, 2)
         self.finish("operation-approve")
         self.listing.refresh_from_db()
         saved.refresh_from_db()
@@ -383,6 +383,44 @@ class BulkLocationTests(TestCase):
         self.assertEqual(missing_zip.longitude, -117.17)
         self.assertEqual(missing_zip.status, Listing.Status.DRAFT)
         self.assertEqual(missing_zip.address, "100 Harbor Drive")
+
+    def test_approval_adds_a_retrieved_zip_and_keeps_the_suite(self):
+        suite = self.make_listing(
+            "Suite Draft",
+            "csv-suite",
+            address="315 S Hwy 101 Suite 107",
+            city="Solana Beach",
+        )
+        self.batch.created_rows = [
+            {"source_id": "csv-harbor", "row_number": 2, "business_name": "Harbor"},
+            {"source_id": "csv-suite", "row_number": 3, "business_name": "Suite"},
+        ]
+        self.batch.save(update_fields=["created_rows"])
+        preview = accepted_preview(
+            stored_address="315 S Hwy 101 Suite 107, Solana Beach, CA",
+            matched_zip="92075",
+            latitude=32.988438,
+            longitude=-117.271559,
+            warning="ZIP 92075 was retrieved from the verified address match.",
+        )
+        with patch("korook_admin.location_bulk.preview_address", return_value=preview):
+            response = self.post_approval(
+                [
+                    self.approval_for(
+                        suite,
+                        latitude=32.988438,
+                        longitude=-117.271559,
+                        stored_address="315 S Hwy 101 Suite 107, Solana Beach, CA",
+                    )
+                ]
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["results"][0]["outcome"], "approved")
+        suite.refresh_from_db()
+        self.assertEqual(suite.address, "315 S Hwy 101 Suite 107, 92075")
+        self.assertEqual(suite.status, Listing.Status.DRAFT)
+        self.assertAlmostEqual(suite.latitude, 32.988438)
+        self.assertAlmostEqual(suite.longitude, -117.271559)
 
     def test_rejected_match_is_not_saved(self):
         with patch(
