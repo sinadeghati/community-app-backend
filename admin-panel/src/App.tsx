@@ -1,4 +1,4 @@
-import { Link, Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { apiFetch, ensureCsrf, type Claim, type DashboardStats, type Paginated } from "./api";
 import LoginPage from "./pages/LoginPage";
@@ -25,6 +25,8 @@ const NAV = [
   ["Businesses", "/businesses"],
   ["CSV Import", "/imports"],
   ["Events", "/events"],
+  ["Explore Ads", "/explore-ads"],
+  ["Home Images", "/home-images"],
   ["Promotions", "/promotions"],
   ["Claims", "/claims"],
   ["Reports", "/reports"],
@@ -38,7 +40,7 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
         <div className="brand">Korook Admin</div>
         <nav>
           {NAV.map(([label, path]) => (
-            <Link key={path} to={path}>{label}</Link>
+            <NavLink key={path} to={path} end={path === "/"}>{label}</NavLink>
           ))}
         </nav>
         <button className="logout" onClick={onLogout}>Logout</button>
@@ -162,6 +164,8 @@ export default function App() {
               <Route path="/events/new" element={<EventCreatePage />} />
               <Route path="/events/:id" element={<EventDetailPage />} />
               <Route path="/events" element={<EventsListPage />} />
+              <Route path="/explore-ads" element={<PromotionsListPage fixedPlacement="explore_hero" title="Explore Ads" subtitle="Banners shown on the Explore screen." createLabel="Create Explore ad" />} />
+              <Route path="/home-images" element={<PromotionsListPage fixedPlacement="home_hero" title="Home Images" subtitle="Images shown on the Home screen." createLabel="Create Home image" />} />
               <Route path="/promotions/new" element={<PromotionCreatePage />} />
               <Route path="/promotions/:id" element={<PromotionDetailPage />} />
               <Route path="/promotions" element={<PromotionsListPage />} />

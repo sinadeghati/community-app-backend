@@ -9,6 +9,7 @@ import {
   formatDate,
   formValuesToPayload,
   placementLabel,
+  promotionListPath,
   promotionToFormValues,
   statusBadgeClass,
   type PromotionDetail,
@@ -135,7 +136,7 @@ export default function PromotionDetailPage() {
     setActionLoading(true);
     try {
       await apiFetch(`/admin/promotions/${promotionId}/`, { method: "DELETE" });
-      navigate("/promotions", { state: { message: `Deleted ${promo.title}.` } });
+      navigate(promotionListPath(promo.placement), { state: { message: `Deleted ${promo.title}.` } });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
     } finally {
@@ -157,7 +158,7 @@ export default function PromotionDetailPage() {
             {" · Priority "}{promo.display_priority}
           </p>
         </div>
-        <Link className="button-link secondary" to="/promotions">Back</Link>
+        <Link className="button-link secondary" to={promotionListPath(promo.placement)}>Back</Link>
       </div>
 
       <nav className="detail-nav">

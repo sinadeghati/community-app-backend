@@ -14,12 +14,24 @@ import {
   type PromotionListRow,
 } from "./types";
 
-export default function PromotionsListPage() {
+type PromotionsListPageProps = {
+  fixedPlacement?: "explore_hero" | "home_hero";
+  title?: string;
+  subtitle?: string;
+  createLabel?: string;
+};
+
+export default function PromotionsListPage({
+  fixedPlacement,
+  title = "Promotions / Hero Ads",
+  subtitle,
+  createLabel = "Create promotion",
+}: PromotionsListPageProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
-  const [placement, setPlacement] = useState("");
+  const [placement, setPlacement] = useState(fixedPlacement ?? "");
   const [advertiser, setAdvertiser] = useState("");
   const [lifecycle, setLifecycle] = useState("");
   const [ordering, setOrdering] = useState("display_priority");
@@ -46,7 +58,15 @@ export default function PromotionsListPage() {
     setLoading(true);
     setError("");
     return apiFetch<Paginated<PromotionListRow>>(
-      buildPromotionListEndpoint({ page, search, status, placement, advertiser, lifecycle, ordering })
+      buildPromotionListEndpoint({
+        page,
+        search,
+        status,
+        placement: fixedPlacement ?? placement,
+        advertiser,
+        lifecycle,
+        ordering,
+      })
     )
       .then((data) => {
         setRows(data.results);
@@ -56,7 +76,7 @@ export default function PromotionsListPage() {
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false));
-  }, [page, search, status, placement, advertiser, lifecycle, ordering]);
+  }, [page, search, status, placement, fixedPlacement, advertiser, lifecycle, ordering]);
 
   useEffect(() => {
     load();
@@ -111,10 +131,10 @@ export default function PromotionsListPage() {
     <div>
       <div className="page-header">
         <div>
-          <h1>Promotions / Hero Ads</h1>
-          <p className="muted">{count} total · drag rows to reorder priority</p>
+          <h1>{title}</h1>
+          <p className="muted">{subtitle ? `${subtitle} ` : ""}{count} total · drag rows to reorder priority</p>
         </div>
-        <Link className="button-link" to="/promotions/new">Create promotion</Link>
+        <Link className="button-link" to={fixedPlacement ? `/promotions/new?placement=${fixedPlacement}` : "/promotions/new"}>{createLabel}</Link>
       </div>
 
       <StatusBanner error={error} message={message} />
@@ -131,13 +151,15 @@ export default function PromotionsListPage() {
               {STATUS_OPTIONS.map((o) => <option key={o.value || "all"} value={o.value}>{o.label}</option>)}
             </select>
           </label>
-          <label className="form-field">
-            <span>Placement</span>
-            <select value={placement} onChange={(e) => setPlacement(e.target.value)}>
-              <option value="">All placements</option>
-              {PLACEMENT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </label>
+          {fixedPlacement ? null : (
+            <label className="form-field">
+              <span>Placement</span>
+              <select value={placement} onChange={(e) => setPlacement(e.target.value)}>
+                <option value="">All placements</option>
+                {PLACEMENT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </label>
+          )}
           <label className="form-field">
             <span>Advertiser</span>
             <input value={advertiser} onChange={(e) => setAdvertiser(e.target.value)} />
@@ -157,7 +179,7 @@ export default function PromotionsListPage() {
           <div className="filter-actions">
             <button type="button" onClick={() => { setPage(1); load(); }}>Apply filters</button>
             <button type="button" className="secondary" onClick={() => {
-              setSearch(""); setStatus(""); setPlacement(""); setAdvertiser(""); setLifecycle(""); setOrdering("display_priority"); setPage(1);
+              setSearch(""); setStatus(""); setPlacement(fixedPlacement ?? ""); setAdvertiser(""); setLifecycle(""); setOrdering("display_priority"); setPage(1);
             }}>Clear</button>
           </div>
         </div>

@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { ApiError, apiFetch, apiUpload, apiUploadPatch } from "../../api";
+import ImageEditorDialog from "../businesses/ImageEditorDialog";
+import type { FrameRole } from "../businesses/imageFrame";
 import { HERO_ASPECT_NOTE, validateImageFile, type PromotionDetail } from "./types";
 
 type Props = {
@@ -14,6 +16,29 @@ export default function PromotionHeroSection({ promotionId, promotion, onChange,
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [editor, setEditor] = useState<{ sourceUrl: string; fileName: string } | null>(null);
+  const [replaceNext, setReplaceNext] = useState(false);
+  const frameRole: FrameRole = promotion.placement === "explore_hero" ? "banner" : "hero";
+
+  const closeEditor = () => {
+    setEditor((current) => {
+      if (current) URL.revokeObjectURL(current.sourceUrl);
+      return null;
+    });
+  };
+
+  const openEditor = (file: File, replace: boolean) => {
+    const validationError = validateImageFile(file);
+    if (validationError) {
+      onToast(validationError, true);
+      return;
+    }
+    setReplaceNext(replace);
+    setEditor((current) => {
+      if (current) URL.revokeObjectURL(current.sourceUrl);
+      return { sourceUrl: URL.createObjectURL(file), fileName: file.name };
+    });
+  };
 
   const upload = async (file: File, replace = false) => {
     const validationError = validateImageFile(file);
@@ -79,7 +104,7 @@ export default function PromotionHeroSection({ promotionId, promotion, onChange,
             <small className="muted">PNG, JPEG, or WEBP</small>
             <input type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden onChange={(e) => {
               const file = e.target.files?.[0];
-              if (file) upload(file);
+              if (file) openEditor(file, false);
               e.currentTarget.value = "";
             }} />
           </label>
@@ -94,11 +119,23 @@ export default function PromotionHeroSection({ promotionId, promotion, onChange,
       {promotion.image_url ? (
         <div className="inline-actions">
           <button type="button" onClick={() => setPreviewOpen(true)}>Preview</button>
+          <button type="button" disabled={busy} onClick={async () => {
+            if (!promotion.image_url) return;
+            try {
+              const response = await fetch(promotion.image_url);
+              if (!response.ok) throw new Error("Could not load the image.");
+              const blob = await response.blob();
+              const file = new File([blob], promotion.image_filename || "hero.jpg", { type: blob.type || "image/jpeg" });
+              openEditor(file, true);
+            } catch (error) {
+              onToast(error instanceof Error ? error.message : "Could not open the editor.", true);
+            }
+          }}>Edit image</button>
           <label className="replace-link">
             Replace
             <input type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden disabled={busy} onChange={(e) => {
               const file = e.target.files?.[0];
-              if (file) upload(file, true);
+              if (file) openEditor(file, true);
               e.currentTarget.value = "";
             }} />
           </label>
@@ -117,6 +154,20 @@ export default function PromotionHeroSection({ promotionId, promotion, onChange,
             </div>
           </div>
         </div>
+      ) : null}
+
+      {editor ? (
+        <ImageEditorDialog
+          role={frameRole}
+          sourceUrl={editor.sourceUrl}
+          fileName={editor.fileName}
+          businessName={promotion.title}
+          onCancel={closeEditor}
+          onSave={async (edited) => {
+            closeEditor();
+            await upload(edited, replaceNext);
+          }}
+        />
       ) : null}
 
       {deleteOpen ? (

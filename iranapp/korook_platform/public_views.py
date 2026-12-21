@@ -77,6 +77,8 @@ class PublicPromotionSerializer(serializers.ModelSerializer):
     starts_at = serializers.DateTimeField()
     ends_at = serializers.DateTimeField()
     is_active = serializers.BooleanField()
+    listing_id = serializers.IntegerField(read_only=True, allow_null=True)
+    event_id = serializers.IntegerField(read_only=True, allow_null=True)
 
     class Meta:
         model = Promotion
@@ -91,6 +93,8 @@ class PublicPromotionSerializer(serializers.ModelSerializer):
             "cta_link",
             "target_route",
             "target_id",
+            "listing_id",
+            "event_id",
             "starts_at",
             "ends_at",
             "is_active",

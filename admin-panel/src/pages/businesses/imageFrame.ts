@@ -18,13 +18,15 @@ export const GALLERY_GAP = 10;
 
 export const COVER_OUTPUT = { width: 1170, height: 780 };
 export const LOGO_OUTPUT = { width: 820, height: 820 };
+export const HERO_OUTPUT = { width: 1170, height: 2532 };
+export const BANNER_OUTPUT = { width: 1170, height: 540 };
 
 export const COVER_BACKGROUND = "#0A1F44";
 export const LOGO_BACKGROUND = "#EEEEEE";
 export const GALLERY_BACKGROUND = "#E8EAED";
 export const COVER_DIM = "rgba(15, 43, 51, 0.28)";
 
-export type FrameRole = "cover" | "logo" | "gallery";
+export type FrameRole = "cover" | "logo" | "gallery" | "hero" | "banner";
 export type FitMode = "fit" | "fill";
 
 export function coverAspect(): number {
@@ -69,6 +71,8 @@ export function outputSize(
   rotation: number
 ) {
   if (role === "cover") return COVER_OUTPUT;
+  if (role === "hero") return HERO_OUTPUT;
+  if (role === "banner") return BANNER_OUTPUT;
   if (role === "logo") return LOGO_OUTPUT;
   if (galleryFrame === "tile") {
     const tile = galleryTileSize();

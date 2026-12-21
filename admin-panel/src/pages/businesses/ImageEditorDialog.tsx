@@ -39,10 +39,16 @@ type Props = {
   onSave: (edited: File) => Promise<void> | void;
 };
 
-const ROLE_LABEL = { cover: "Cover image", logo: "Logo", gallery: "Gallery image" };
+const ROLE_LABEL = {
+  cover: "Cover image",
+  logo: "Logo",
+  gallery: "Gallery image",
+  hero: "Home hero",
+  banner: "Explore banner",
+};
 
 function defaultBackground(role: FrameRole) {
-  if (role === "cover") return COVER_BACKGROUND;
+  if (role === "cover" || role === "hero" || role === "banner") return COVER_BACKGROUND;
   if (role === "logo") return LOGO_BACKGROUND;
   return GALLERY_BACKGROUND;
 }
@@ -194,6 +200,8 @@ export default function ImageEditorDialog({
           <p className="muted image-editor-size">
             Saved image {frame.width} × {frame.height}
             {role === "cover" ? " · phone header 390 × 260 pt (3:2)" : ""}
+            {role === "hero" ? " · full phone 390 × 844 pt" : ""}
+            {role === "banner" ? " · Explore banner 390 × 180 pt" : ""}
             {role === "logo" ? " · square 1:1" : ""}
           </p>
         </div>
@@ -337,11 +345,17 @@ function MobilePreview({
   logoUrl?: string | null;
 }) {
   const coverHeight = COVER_HEIGHT * scale;
-  if (role === "gallery") {
+  if (role === "gallery" || role === "banner" || role === "hero") {
+    const title = role === "hero" ? "Home preview" : role === "banner" ? "Explore preview" : "Gallery preview";
+    const note = role === "hero"
+      ? "Full-screen Home image. The app keeps its bundled fallback when no Home image is active."
+      : role === "banner"
+        ? "Explore banner. Paid banners are labeled Sponsored."
+        : "Photos use the saved shape. The tile crop matches the profile grid.";
     return (
       <aside className="phone-preview-card">
-        <h3>Gallery preview</h3>
-        <p className="muted">Photos use the saved shape. The tile crop matches the profile grid.</p>
+        <h3>{title}</h3>
+        <p className="muted">{note}</p>
         <canvas ref={previewRef} className="gallery-preview-canvas" style={{ aspectRatio: String(aspect) }} />
       </aside>
     );

@@ -117,7 +117,7 @@ export const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 export const ALLOWED_IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
 
 export const HERO_ASPECT_NOTE =
-  "Mobile hero uses full-width imagery from GET /api/hero-slides/. Exact pixel dimensions could not be verified because community-app-mobile is outside this repo. Use a wide landscape image (recommended 16:9 or wider).";
+  "Home images are cropped to a full phone screen (390 × 844). Explore ads are cropped to a 390 × 180 banner. The published app keeps its bundled Home fallback until the next mobile release.";
 
 export function validateImageFile(file: File): string | null {
   const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
@@ -159,6 +159,12 @@ export function statusBadgeClass(status: string): string {
 
 export function placementLabel(value: string): string {
   return PLACEMENT_OPTIONS.find((o) => o.value === value)?.label || value;
+}
+
+export function promotionListPath(placement: string): string {
+  if (placement === "explore_hero") return "/explore-ads";
+  if (placement === "home_hero") return "/home-images";
+  return "/promotions";
 }
 
 export function promotionToFormValues(promo: PromotionDetail): PromotionFormValues {
